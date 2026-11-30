@@ -12,30 +12,37 @@ import { useApp } from "../services";
 import { useAsyncAction, type AsyncAction } from "../useAsyncAction";
 
 import { useBypassGuard, type BypassGuard } from "./BypassConfirmDialog";
+import { EditReviewCard } from "./EditReviewCard";
 import { PermissionCard } from "./PermissionCard";
+import {
+  REJECT_KIND_PREFIX,
+  targetOf,
+  type PermissionEntryProps,
+} from "./permissionAnswer";
 import { PERMISSION_STRINGS } from "./permissionStrings";
-
-const REJECT_KIND_PREFIX = "reject";
-
-export interface PermissionEntryProps {
-  readonly permission: PermissionView;
-  readonly sessionId: string;
-  readonly runId: string | null;
-}
 
 export function PermissionEntry({
   permission,
   sessionId,
   runId,
 }: PermissionEntryProps): JSX.Element {
-  return permission.plan === undefined ? (
-    <PermissionCard
+  if (permission.plan !== undefined) {
+    return (
+      <PlanCard permission={permission} sessionId={sessionId} runId={runId} />
+    );
+  }
+  return permission.proposedDiffs.length > 0 ? (
+    <EditReviewCard
       permission={permission}
       sessionId={sessionId}
       runId={runId}
     />
   ) : (
-    <PlanCard permission={permission} sessionId={sessionId} runId={runId} />
+    <PermissionCard
+      permission={permission}
+      sessionId={sessionId}
+      runId={runId}
+    />
   );
 }
 
@@ -46,13 +53,6 @@ function modesFor(session: SessionView | null): readonly ProfileOption[] {
       (session === null ||
         profileSupport(session.activeProvider, option.value).available),
   );
-}
-
-function targetOf(
-  sessionId: string,
-  runId: string | null,
-): { readonly runId: string } | { readonly sessionId: string } {
-  return runId === null ? { sessionId } : { runId };
 }
 
 interface PlanActions {

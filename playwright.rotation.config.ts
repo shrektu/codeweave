@@ -14,6 +14,7 @@ export default defineConfig({
     "opencodeRotation.spec.ts",
     "agyRotation.spec.ts",
     "agyEditDiff.spec.ts",
+    "editReview.spec.ts",
     "transcript.spec.ts",
     "permissionModes.spec.ts",
     "noFolderStart.spec.ts",

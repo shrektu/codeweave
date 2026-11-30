@@ -11,6 +11,7 @@ export default defineConfig({
     "opencodeRotation.spec.ts",
     "agyRotation.spec.ts",
     "agyEditDiff.spec.ts",
+    "editReview.spec.ts",
     "flowRun.spec.ts",
     "flowLibrary.spec.ts",
     "agentEditor.spec.ts",
