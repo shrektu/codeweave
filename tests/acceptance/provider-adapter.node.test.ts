@@ -25,6 +25,7 @@ function specFor(provider: ProviderId): AgentStartSpec {
     },
     cwd: "/work",
     profile: PermissionProfile.ask,
+    nativePlan: true,
     runId: "run-1",
     executable: `/usr/bin/${provider}`,
   };

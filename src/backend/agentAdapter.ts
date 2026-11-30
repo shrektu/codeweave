@@ -21,6 +21,7 @@ export interface AgentStartSpec {
   readonly account: Account;
   readonly cwd: string;
   readonly profile: PermissionProfile;
+  readonly nativePlan: boolean;
   readonly runId: string;
   readonly executable: string;
   readonly tools?: AgentToolAccess;

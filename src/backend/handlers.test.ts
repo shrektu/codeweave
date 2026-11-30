@@ -1,4 +1,5 @@
 import { realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
 
 import { afterEach, expect, it } from "vitest";
 
@@ -14,7 +15,24 @@ import {
   turnEnded,
 } from "../../tests/fakes/backendRig";
 import { DEFAULT_PERMISSION_OPTIONS } from "../../tests/fakes/fakeAcpAgent";
+import { fakeAttachmentStore } from "../../tests/fakes/fakeAttachmentStore";
+import { fakeCheckpointStore } from "../../tests/fakes/fakeCheckpointStore";
+import { fakeFileCompletion } from "../../tests/fakes/fakeFileCompletion";
+import { fakeOrchestrator } from "../../tests/fakes/fakeOrchestrator";
+import { makeTempDir } from "../../tests/fakes/processHelpers";
+import {
+  fakeFlowRuns,
+  fakeProbes,
+  fakeSessionHistory,
+  fakeSessionPool,
+  fakeTerminals,
+} from "../../tests/fakes/fakeSessions";
+import { fakeSlashCommands } from "../../tests/fakes/fakeSlashCommands";
+import { fakeSecrets } from "../../tests/fakes/fakeVault";
 import { settled } from "../../tests/fakes/settle";
+
+import { createHandlers } from "./handlers";
+import { createJsonStore } from "./storage";
 
 afterEach(closeRigs);
 
@@ -106,6 +124,67 @@ it("permission_allow_always_stores_rule_and_answers", async () => {
     { kind: "command", prefix: "npm test" },
   ]);
   expect(rig.broadcastsOf("settings/changed")).toContainEqual(settings);
+});
+
+it("always_allow_suggestion_auto_allows_repeat_command", async () => {
+  const rig = await openRig({ accounts: [ACCOUNT_A] });
+  const started = await rig.call("session/start", {
+    cwd: rig.cwd,
+    profile: PermissionProfile.ask,
+  });
+  const command = "npm test --watch";
+  const request = {
+    type: "permission",
+    toolCallId: "t-repeat-1",
+    title: "Run tests",
+    kind: "execute",
+    rawInput: { command },
+    paths: [],
+    options: DEFAULT_PERMISSION_OPTIONS,
+  } as const;
+  agentOf(rig).enqueue([request, { type: "end", stopReason: "end_turn" }]);
+  const firstTurn = rig.call("session/prompt", {
+    sessionId: started.id,
+    text: "run the tests",
+  });
+  await settled(async () => {
+    expect((await rig.session()).permissions).toHaveLength(1);
+  });
+  const pending = (await rig.session()).permissions[0];
+  if (pending === undefined) {
+    throw new Error("permission request missing");
+  }
+  const suggested = pending.suggestedRule;
+  if (suggested === undefined) {
+    throw new Error("suggested rule missing");
+  }
+
+  expect(suggested).toEqual({ kind: "command", prefix: "npm test" });
+  await rig.call("permission/allowAlways", {
+    requestId: pending.requestId,
+    rule: suggested,
+    scope: "instance",
+    sessionId: started.id,
+  });
+  await firstTurn;
+  await turnEnded(rig);
+
+  agentOf(rig).enqueue([
+    { ...request, toolCallId: "t-repeat-2" },
+    { type: "end", stopReason: "end_turn" },
+  ]);
+  await rig.call("session/prompt", {
+    sessionId: started.id,
+    text: "run the tests again",
+  });
+
+  await settled(() => {
+    expect(agentOf(rig).permissionOutcomes).toEqual([
+      { outcome: "selected", optionId: "allow-once" },
+      { outcome: "selected", optionId: "allow-once" },
+    ]);
+  });
+  expect((await rig.session()).permissions).toEqual([]);
 });
 
 it("permission_allow_always_folder_scope_uses_session_cwd", async () => {
@@ -393,7 +472,7 @@ it("permission_answer_rejects_hidden_option", async () => {
       requestId: pending.requestId,
       optionId: EXIT_PLAN_BYPASS,
     }),
-  ).rejects.toMatchObject({ code: IpcErrorCode.CONFLICT });
+  ).rejects.toMatchObject({ code: IpcErrorCode.VALIDATION });
 
   const ask = await openRig({ accounts: [ACCOUNT_A] });
   const started = await ask.call("session/start", {
@@ -429,7 +508,7 @@ it("permission_answer_rejects_hidden_option", async () => {
       requestId: normal.requestId,
       optionId: "allow-always",
     }),
-  ).rejects.toMatchObject({ code: IpcErrorCode.CONFLICT });
+  ).rejects.toMatchObject({ code: IpcErrorCode.VALIDATION });
 
   expect(agentOf(plan.rig).permissionOutcomes).toEqual([]);
   expect(agentOf(ask).permissionOutcomes).toEqual([]);
@@ -442,13 +521,14 @@ it("approve_plan_switches_mode_and_answers_default", async () => {
     throw new Error("plan request missing");
   }
 
-  const view = await rig.call("session/approvePlan", {
+  const result = await rig.call("session/approvePlan", {
     sessionId,
     requestId: pending.requestId,
     profile: PermissionProfile.acceptEdits,
   });
 
-  expect(view.profile).toBe(PermissionProfile.acceptEdits);
+  expect(result).toEqual({ ok: true });
+  expect((await rig.session()).profile).toBe(PermissionProfile.acceptEdits);
   expect(agentOf(rig).modeCalls).toEqual(["plan"]);
   await settled(() => {
     expect(agentOf(rig).permissionOutcomes).toEqual([
@@ -464,13 +544,14 @@ it("approve_plan_to_bypass_answers_exit_plan_bypass", async () => {
     throw new Error("plan request missing");
   }
 
-  const view = await rig.call("session/approvePlan", {
+  const result = await rig.call("session/approvePlan", {
     sessionId,
     requestId: pending.requestId,
     profile: PermissionProfile.bypass,
   });
 
-  expect(view.profile).toBe(PermissionProfile.bypass);
+  expect(result).toEqual({ ok: true });
+  expect((await rig.session()).profile).toBe(PermissionProfile.bypass);
   expect(agentOf(rig).modeCalls).toEqual(["plan"]);
   await settled(() => {
     expect(agentOf(rig).permissionOutcomes).toEqual([
@@ -746,4 +827,64 @@ it("allow_always_unknown_run_saves_no_rule", async () => {
 
   const settings = await rig.call("settings/get", {});
   expect(settings.permissionAllowlist).toEqual([]);
+});
+
+async function handlersWithFlowRuns(
+  flowRuns: ReturnType<typeof fakeFlowRuns>,
+): Promise<ReturnType<typeof createHandlers>> {
+  const userData = await makeTempDir();
+  return createHandlers({
+    store: createJsonStore(userData),
+    ...fakeSecrets(userData),
+    userData,
+    homeDir: tmpdir(),
+    broadcast: () => undefined,
+    sessions: fakeSessionPool(),
+    history: fakeSessionHistory(),
+    checkpoints: fakeCheckpointStore(),
+    attachments: fakeAttachmentStore(),
+    files: fakeFileCompletion(),
+    commands: fakeSlashCommands(),
+    inspectWorktree: (cwd) => Promise.resolve({ isRepo: false, cwd }),
+    flowRuns,
+    orchestrator: fakeOrchestrator(),
+    probes: fakeProbes(),
+    catalog: { load: () => Promise.resolve({ models: [], error: null }) },
+    containerStatus: { available: true, message: null },
+    terminals: fakeTerminals(),
+    postUpdaterConfig: () => undefined,
+    editedFiles: {
+      observeMain: () => undefined,
+      observeRun: () => undefined,
+      forget: () => undefined,
+      views: () => [],
+    },
+  });
+}
+
+it("approve_plan_in_flow_run_reaches_run_session", async () => {
+  const calls: unknown[] = [];
+  const handlers = await handlersWithFlowRuns(
+    fakeFlowRuns({
+      approvePlan: (runId, requestId, profile) => {
+        calls.push({ runId, requestId, profile });
+        return Promise.resolve();
+      },
+    }),
+  );
+
+  const result = await handlers["session/approvePlan"]({
+    runId: "run-1",
+    requestId: "req-plan",
+    profile: PermissionProfile.acceptEdits,
+  });
+
+  expect(result).toEqual({ ok: true });
+  expect(calls).toEqual([
+    {
+      runId: "run-1",
+      requestId: "req-plan",
+      profile: PermissionProfile.acceptEdits,
+    },
+  ]);
 });

@@ -581,6 +581,32 @@ export interface AcpRig {
     tools?: AgentToolAccess,
     resume?: AgentResumeSpec,
   ): Promise<AgentStartResult>;
+  startFlowNode(
+    profile?: PermissionProfile,
+    runId?: string,
+  ): Promise<AgentStartResult>;
+}
+
+interface AcpStartOptions {
+  readonly profile: PermissionProfile;
+  readonly runId: string;
+  readonly nativePlan: boolean;
+  readonly tools?: AgentToolAccess | undefined;
+  readonly resume?: AgentResumeSpec | undefined;
+}
+
+function startSpec(cwd: string, options: AcpStartOptions): AgentStartSpec {
+  const { profile, runId, nativePlan, tools, resume } = options;
+  return {
+    account: RIG_ACCOUNT,
+    cwd,
+    profile,
+    nativePlan,
+    runId,
+    executable: "/usr/bin/claude",
+    ...(tools === undefined ? {} : { tools }),
+    ...(resume === undefined ? {} : { resume }),
+  };
 }
 
 export async function createRig(
@@ -609,15 +635,17 @@ export async function createRig(
     container,
     cwd,
     start: (profile = PermissionProfile.ask, runId = "run-1", tools, resume) =>
-      adapter.start({
-        account: RIG_ACCOUNT,
-        cwd,
-        profile,
-        runId,
-        executable: "/usr/bin/claude",
-        ...(tools === undefined ? {} : { tools }),
-        ...(resume === undefined ? {} : { resume }),
-      }),
+      adapter.start(
+        startSpec(cwd, {
+          profile,
+          runId,
+          nativePlan: true,
+          tools,
+          resume,
+        }),
+      ),
+    startFlowNode: (profile = PermissionProfile.ask, runId = "run-1") =>
+      adapter.start(startSpec(cwd, { profile, runId, nativePlan: false })),
   };
 }
 

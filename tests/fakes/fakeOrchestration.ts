@@ -133,6 +133,10 @@ export class FakeRuns implements FlowRunService {
     return undefined;
   }
 
+  approvePlan(): Promise<void> {
+    return Promise.resolve();
+  }
+
   cwdOf(): string | null {
     return null;
   }

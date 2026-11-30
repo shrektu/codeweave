@@ -272,6 +272,7 @@ function specFor(
     account,
     cwd,
     profile,
+    nativePlan: true,
     runId,
     executable: OPENCODE_RIG_EXECUTABLE,
     ...(tools === undefined ? {} : { tools }),

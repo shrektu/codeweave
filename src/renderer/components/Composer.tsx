@@ -33,6 +33,7 @@ import type { AppState, AppStore } from "../store";
 import { useAsyncAction } from "../useAsyncAction";
 
 import { PromptInput } from "./PromptInput";
+import { PermissionModeSelect } from "./PermissionModeSelect";
 import { SLASH_COMMAND_STRINGS } from "./slashCommandStrings";
 
 type PromptParams = ParamsMap["session/prompt"];
@@ -461,6 +462,9 @@ function SessionComposer({
         onClassChange={setClassValue}
         onModelChange={setModel}
       />
+      {session !== null && runId === null && (
+        <PermissionModeSelect session={session} />
+      )}
       {send.error !== null && <p className="error">{send.error}</p>}
       <SendButton
         disabled={

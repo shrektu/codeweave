@@ -245,6 +245,7 @@ export function createClaudeUsageProbe(
       account,
       cwd: account.configDir,
       profile: PermissionProfile.plan,
+      nativePlan: false,
       runId: deps.newRunId(),
       executable: await deps.executable(),
     });

@@ -1,30 +1,14 @@
+import { AllowRuleKind, TOOL_RULE_KINDS, type AllowRule } from "./allowRules";
 import { commandSegments } from "./permissionPolicy";
+import { DASH_PREFIX } from "./permissionRules";
 import { SWITCH_MODE_KIND } from "./permissionRecords";
 
-export const AllowRuleKind = {
-  command: "command",
-  tool: "tool",
-} as const;
-export type AllowRuleKind = (typeof AllowRuleKind)[keyof typeof AllowRuleKind];
-
-export type AllowRule =
-  | { readonly kind: "command"; readonly prefix: string }
-  | { readonly kind: "tool"; readonly name: string };
-
-export const AllowScope = {
-  instance: "instance",
-  folder: "folder",
-} as const;
-export type AllowScope = (typeof AllowScope)[keyof typeof AllowScope];
-
-export const TOOL_RULE_KINDS: readonly string[] = [
-  "edit",
-  "delete",
-  "move",
-  "fetch",
-];
+export * from "./allowRules";
 
 const WORD_SEPARATOR = /\s+/;
+const WHITESPACE = /\s/;
+const FIRST_WORD = 0;
+const SECOND_WORD = 1;
 
 export interface AllowRequest {
   readonly kind: string;
@@ -62,16 +46,6 @@ export function commandAllowed(
   );
 }
 
-export function sameRule(left: AllowRule, right: AllowRule): boolean {
-  if (left.kind === "command" && right.kind === "command") {
-    return left.prefix === right.prefix;
-  }
-  if (left.kind === "tool" && right.kind === "tool") {
-    return left.name === right.name;
-  }
-  return false;
-}
-
 function toolRuleNamed(rules: readonly AllowRule[], name: string): boolean {
   return rules.some((rule) => rule.kind === "tool" && rule.name === name);
 }
@@ -94,12 +68,48 @@ export function permissionAllowed(
   return toolRuleNamed(rules, request.title);
 }
 
-export function suggestedRule(request: AllowQuery): AllowRule {
+function prefixWord(word: string | undefined): string | null {
+  return word === undefined || word === "" || WHITESPACE.test(word)
+    ? null
+    : word;
+}
+
+function commandPrefix(words: readonly string[]): string | null {
+  const first = prefixWord(words[FIRST_WORD]);
+  if (first === null) {
+    return null;
+  }
+  const second = prefixWord(words[SECOND_WORD]);
+  return second !== null && !second.startsWith(DASH_PREFIX)
+    ? `${first} ${second}`
+    : first;
+}
+
+function suggestedCommandRule(
+  rawCommand: string | undefined,
+): AllowRule | null {
+  const command = rawCommand?.trim() ?? "";
+  if (command === "") {
+    return null;
+  }
+  const segments = commandSegments(command);
+  if (segments?.length !== 1) {
+    return null;
+  }
+  const words = segments[FIRST_WORD];
+  if (words === undefined) {
+    return null;
+  }
+  const prefix = commandPrefix(words);
+  if (prefix?.trim() !== prefix) {
+    return null;
+  }
+  return { kind: AllowRuleKind.command, prefix };
+}
+
+export function suggestedRule(request: AllowQuery): AllowRule | null {
   if (request.execute) {
-    const command = request.command?.trim() ?? "";
-    if (command !== "") {
-      return { kind: AllowRuleKind.command, prefix: command };
-    }
+    return suggestedCommandRule(request.command);
   }
   const name = TOOL_RULE_KINDS.includes(request.kind)
     ? request.kind

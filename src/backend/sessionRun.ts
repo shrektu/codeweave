@@ -650,6 +650,7 @@ export class SessionRun {
         account,
         cwd: this.spec.cwd,
         profile,
+        nativePlan: this.spec.flowRef === null && this.spec.tools === null,
         runId,
         executable: this.deps.resolveExecutable(
           account.provider,

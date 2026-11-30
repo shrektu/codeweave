@@ -222,6 +222,7 @@ export const PermissionViewSchema = z.strictObject({
   title: z.string(),
   command: z.string().optional(),
   plan: z.string().optional(),
+  suggestedRule: AllowRuleSchema.optional(),
   seq: z.number().int(),
   options: z
     .array(

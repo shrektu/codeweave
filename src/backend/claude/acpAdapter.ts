@@ -180,12 +180,12 @@ function toPermissionOption(
   return { optionId: option.optionId, name: option.name, kind: option.kind };
 }
 
-function acpModeOf(profile: PermissionProfile): string {
+function acpModeOf(profile: PermissionProfile, nativePlan: boolean): string {
   switch (profile) {
     case PermissionProfile.bypass:
       return MODE_BYPASS;
     case PermissionProfile.plan:
-      return MODE_PLAN;
+      return nativePlan ? MODE_PLAN : MODE_DEFAULT;
     default:
       return MODE_DEFAULT;
   }
@@ -207,6 +207,7 @@ class ClaudeAcpSession implements AgentHandle {
   private readonly pending = new Map<string, PendingPermission>();
   private readonly mapUpdate = createAcpEventMapper(() => this.usageKey());
   private readonly peer: AcpPeer;
+  private readonly nativePlan: boolean;
   private readonly exitSignal: Promise<void>;
   private resolveExit: () => void = () => undefined;
   private sessionId = "";
@@ -222,6 +223,7 @@ class ClaudeAcpSession implements AgentHandle {
   constructor(spec: AgentStartSpec, agentProcess: AgentProcess) {
     this.accountId = spec.account.id;
     this.runId = spec.runId;
+    this.nativePlan = spec.nativePlan;
     this.agentProcess = agentProcess;
     this.exitSignal = new Promise((resolve) => {
       this.resolveExit = resolve;
@@ -303,7 +305,7 @@ class ClaudeAcpSession implements AgentHandle {
   async setProfile(profile: PermissionProfile): Promise<void> {
     await this.peer.setSessionMode({
       sessionId: this.sessionId,
-      modeId: acpModeOf(profile),
+      modeId: acpModeOf(profile, this.nativePlan),
     });
   }
 

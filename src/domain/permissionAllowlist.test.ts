@@ -11,6 +11,7 @@ import {
   permissionAllowed,
   sameRule,
   suggestedRule,
+  type AllowQuery,
   type AllowRule,
 } from "./permissionAllowlist";
 
@@ -210,6 +211,58 @@ describe("permission allowlist execute", () => {
   });
 });
 
+const SUGGESTION_COMMANDS = [
+  "npm test",
+  "npm test --watch",
+  "ls -la",
+  'git commit -m "fix bug"',
+  "python3 -m pytest tests/",
+  "cargo build --release",
+  "echo hello world",
+  "cat package.json",
+  "cd app && npm test",
+  "ls | head",
+  'git commit -m "fix bug"; npm test',
+  "npm test > out.log",
+  "npm test 2>&1",
+  "echo $(date)",
+  "FOO=1 npm test",
+  "'' git status",
+  '"" rm -rf x',
+  "'a b' c",
+  "--version",
+  "ls *.ts",
+  "npm\u00a0test",
+] as const;
+
+const UNMATCHABLE_COMMANDS = [
+  "cd app && npm test",
+  "ls | head",
+  "npm test; rm -rf build",
+  "npm test > out.log",
+  "echo $(date)",
+  "   ",
+] as const;
+
+function executeQuery(command?: string): AllowQuery {
+  const query = { kind: "execute", title: "Run", execute: true };
+  return command === undefined ? query : { ...query, command };
+}
+
+function expectOwnRequestMatch(command: string): void {
+  const query = executeQuery(command);
+  const rule = suggestedRule(query);
+  if (rule !== null && rule.kind === "command") {
+    expect(rule.prefix).toBe(rule.prefix.trim());
+    expect(
+      permissionAllowed(query, [
+        { kind: "command", prefix: rule.prefix.trim() },
+      ]),
+    ).toBe(true);
+    expect(permissionAllowed(query, [rule])).toBe(true);
+  }
+}
+
 describe("suggested allow rules", () => {
   it("suggests_the_trimmed_command_for_execute", () => {
     expect(
@@ -219,7 +272,24 @@ describe("suggested allow rules", () => {
         command: "  npm test --watch ",
         execute: true,
       }),
-    ).toEqual({ kind: "command", prefix: "npm test --watch" });
+    ).toEqual({ kind: "command", prefix: "npm test" });
+  });
+
+  it("suggested_rule_matches_its_own_request", () => {
+    SUGGESTION_COMMANDS.forEach(expectOwnRequestMatch);
+  });
+
+  it("suggested_rule_null_for_empty_first_word", () => {
+    for (const command of ["'' git status", '"" rm -rf x', "'' ls"]) {
+      expect(suggestedRule(executeQuery(command))).toBeNull();
+    }
+  });
+
+  it("suggested_rule_is_null_for_unmatchable_commands", () => {
+    for (const command of UNMATCHABLE_COMMANDS) {
+      expect(suggestedRule(executeQuery(command))).toBeNull();
+    }
+    expect(suggestedRule(executeQuery())).toBeNull();
   });
 
   it("suggests_the_tool_kind_for_tool_rules", () => {
@@ -234,12 +304,6 @@ describe("suggested allow rules", () => {
     expect(
       suggestedRule({ kind: "read", title: "Read notes", execute: false }),
     ).toEqual({ kind: "tool", name: "Read notes" });
-  });
-
-  it("suggests_the_title_for_execute_without_command", () => {
-    expect(
-      suggestedRule({ kind: "execute", title: "Run", execute: true }),
-    ).toEqual({ kind: "tool", name: "Run" });
   });
 });
 

@@ -782,3 +782,96 @@ pre.diff {
   background: var(--hover);
   color: var(--label);
 }
+
+.permission-mode {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 132px;
+}
+
+.permission-mode select {
+  width: 100%;
+  min-width: 0;
+  padding: 2px 6px;
+  font: var(--text-xs) var(--font-mono);
+  color: var(--label-2);
+  background: none;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--radius-s);
+}
+
+.mode-chip {
+  align-self: flex-start;
+  padding: 2px var(--space-2);
+  border-radius: 999px;
+  font: 500 var(--text-xs) / 1.4 var(--font-sans);
+  white-space: nowrap;
+}
+
+.mode-chip.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.card.plan {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: var(--radius-l);
+}
+
+.card.plan .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.plan-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: var(--radius-l);
+  background: var(--accent-soft);
+}
+
+.plan-bar-hint {
+  margin: 0;
+  color: var(--label-2);
+  font-size: var(--text-sm);
+}
+
+.plan-bar .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.always-allow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--separator);
+}
+
+.always-allow-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.always-allow-scope .field {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.always-allow .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: 0;
+}

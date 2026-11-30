@@ -753,6 +753,7 @@ export function agySpecFor(
     account,
     cwd,
     profile,
+    nativePlan: true,
     runId,
     executable: AGY_RIG_EXECUTABLE,
     ...(tools === undefined ? {} : { tools }),

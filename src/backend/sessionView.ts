@@ -1,5 +1,10 @@
 import { PROVIDER_IMAGE_INPUT } from "../domain/attachments";
-import { visibleOptions } from "../domain/permissionRecords";
+import { suggestedRule, type AllowRule } from "../domain/permissionAllowlist";
+import {
+  SWITCH_MODE_KIND,
+  visibleOptions,
+  type PermissionRecord,
+} from "../domain/permissionRecords";
 import type { RotationPhase } from "../domain/rotation";
 import type { SessionState, ToolCallEntry } from "../domain/sessionReducer";
 import type { Account, PermissionProfile, ProviderId } from "../domain/types";
@@ -10,6 +15,8 @@ import type {
   SessionView,
   ToolCallView,
 } from "../shared/views";
+
+import { ACP_KINDS_EXECUTE, OPTION_KIND_ALLOW_ONCE } from "./constants";
 
 export interface SessionViewInput {
   readonly id: string;
@@ -54,24 +61,47 @@ function toToolCallView(tool: ToolCallEntry): ToolCallView {
   };
 }
 
-function pendingPermissions(input: SessionViewInput): PermissionView[] {
-  return input.state.permissions.flatMap((record) =>
-    record.state === "pending" && !input.hiddenRequestIds.has(record.requestId)
-      ? [
-          {
-            requestId: record.requestId,
-            toolCallId: record.toolCallId,
-            title: record.title,
-            ...(record.command === undefined
-              ? {}
-              : { command: record.command }),
-            ...(record.plan === undefined ? {} : { plan: record.plan }),
-            seq: record.seq,
-            options: visibleOptions(record).map((option) => ({ ...option })),
-          },
-        ]
-      : [],
+function suggestedRuleOf(record: PermissionRecord): AllowRule | undefined {
+  if (
+    record.kind === SWITCH_MODE_KIND ||
+    !visibleOptions(record).some(
+      (option) => option.kind === OPTION_KIND_ALLOW_ONCE,
+    )
+  ) {
+    return undefined;
+  }
+  return (
+    suggestedRule({
+      kind: record.kind,
+      title: record.title,
+      ...(record.command === undefined ? {} : { command: record.command }),
+      execute: ACP_KINDS_EXECUTE.includes(record.kind),
+    }) ?? undefined
   );
+}
+
+function pendingPermissions(input: SessionViewInput): PermissionView[] {
+  return input.state.permissions.flatMap((record) => {
+    if (
+      record.state !== "pending" ||
+      input.hiddenRequestIds.has(record.requestId)
+    ) {
+      return [];
+    }
+    const suggested = suggestedRuleOf(record);
+    return [
+      {
+        requestId: record.requestId,
+        toolCallId: record.toolCallId,
+        title: record.title,
+        ...(record.command === undefined ? {} : { command: record.command }),
+        ...(record.plan === undefined ? {} : { plan: record.plan }),
+        ...(suggested === undefined ? {} : { suggestedRule: suggested }),
+        seq: record.seq,
+        options: visibleOptions(record).map((option) => ({ ...option })),
+      },
+    ];
+  });
 }
 
 export function toSessionView(input: SessionViewInput): SessionView {

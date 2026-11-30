@@ -49,7 +49,7 @@ import { Composer } from "./Composer";
 import { ContextMeter } from "./ContextMeter";
 import { Icon, ICON_SIZE_SMALL_PX } from "./Icon";
 import { PathField } from "./PathField";
-import { PermissionCard } from "./PermissionCard";
+import { PermissionEntry, PlanApprovalSlot } from "./PlanCard";
 import { AttachmentThumbnail } from "./AttachmentThumbnail";
 import { PromptInput } from "./PromptInput";
 import {
@@ -263,7 +263,7 @@ function StreamEntry({
     case "permission":
       return (
         <li>
-          <PermissionCard
+          <PermissionEntry
             permission={item.permission}
             sessionId={sessionId}
             runId={runId}
@@ -720,6 +720,7 @@ function SessionBody({
     runId === null
       ? client.request("session/stop", { sessionId: session.id })
       : client.request("flow/stop", { runId });
+  const items = streamItems(session);
 
   return (
     <>
@@ -749,7 +750,7 @@ function SessionBody({
       </div>
       {stop.error !== null && <p className="error">{stop.error}</p>}
       <ul className="stream">
-        {streamItems(session).map((item) => (
+        {items.map((item) => (
           <StreamEntry
             key={item.key}
             item={item}
@@ -759,6 +760,13 @@ function SessionBody({
           />
         ))}
       </ul>
+      {runId === null && !historyOnly && (
+        <PlanApprovalSlot
+          key={session.id}
+          session={session}
+          lastItemIsMessage={items.at(-1)?.kind === "message"}
+        />
+      )}
       {reportSummary !== null && <p role="status">{reportSummary}</p>}
       {!live && !historyOnly && <StartPrompt draft={draft} />}
       {live && draft.start.error !== null && (

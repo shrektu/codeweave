@@ -140,6 +140,9 @@ it("settings_dialog_sends_profile_and_warns_on_bypass", async () => {
   ).toBeTruthy();
 
   fireEvent.click(bypass);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Switch to Bypass" }),
+  );
 
   await waitFor(() => {
     expect(screen.getByText(BYPASS_WARNING)).toBeTruthy();
@@ -402,6 +405,9 @@ it("bypass_texts_do_not_name_claude", async () => {
   );
 
   fireEvent.click(await screen.findByRole("radio", { name: "Bypass" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Switch to Bypass" }),
+  );
 
   await waitFor(() => {
     expect(screen.getByText(BYPASS_WARNING)).toBeTruthy();

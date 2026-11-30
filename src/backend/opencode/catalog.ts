@@ -249,6 +249,7 @@ function startSpecFor(
     },
     cwd: deps.directory,
     profile: PermissionProfile.plan,
+    nativePlan: false,
     runId,
     executable,
   };

@@ -148,6 +148,7 @@ it("ask_permission_snapshot_and_exact_option_answer", async () => {
       toolCallId: "t1",
       title: "Run pnpm test",
       command: "pnpm test",
+      suggestedRule: { kind: "command", prefix: "pnpm test" },
       seq: 1,
       options: [
         { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
@@ -164,7 +165,7 @@ it("ask_permission_snapshot_and_exact_option_answer", async () => {
       requestId,
       optionId: "allow-always",
     }),
-  ).rejects.toMatchObject({ code: "CONFLICT" });
+  ).rejects.toMatchObject({ code: "VALIDATION" });
 
   await rig.call("permission/answer", {
     sessionId,

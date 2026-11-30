@@ -20,6 +20,7 @@ import {
   EdgeKind,
   FlowPlacement,
   FlowRunOrigin,
+  type PermissionProfile,
   type ProviderId,
   type WorktreeState,
 } from "../domain/types";
@@ -77,6 +78,11 @@ export interface FlowRunService {
   answerPermission(runId: string, requestId: string, optionId: string): void;
   answerAllowOnce(runId: string, requestId: string): void;
   canAllowOnce(runId: string, requestId: string): void;
+  approvePlan(
+    runId: string,
+    requestId: string,
+    profile: PermissionProfile,
+  ): Promise<void>;
   cwdOf(runId: string): string | null;
   isOpen(runId: string): boolean;
   hasOpenRuns(): boolean;
@@ -315,6 +321,16 @@ class FlowRun {
       throw new IpcError(IpcErrorCode.NOT_FOUND, UNKNOWN_PERMISSION_MESSAGE);
     }
     this.deps.sessions(this.runId).canAllowOnce(requestId);
+  }
+
+  async approvePlan(
+    requestId: string,
+    profile: PermissionProfile,
+  ): Promise<void> {
+    if (!this.isActive()) {
+      throw new IpcError(IpcErrorCode.NOT_FOUND, UNKNOWN_PERMISSION_MESSAGE);
+    }
+    await this.deps.sessions(this.runId).approvePlan(requestId, profile);
   }
 
   async stop(): Promise<void> {
@@ -613,6 +629,18 @@ class FlowRunPool implements FlowRunService {
       throw new IpcError(IpcErrorCode.NOT_FOUND, UNKNOWN_RUN_MESSAGE);
     }
     run.canAllowOnce(requestId);
+  }
+
+  approvePlan(
+    runId: string,
+    requestId: string,
+    profile: PermissionProfile,
+  ): Promise<void> {
+    const run = this.runs.get(runId);
+    if (run === undefined) {
+      throw new IpcError(IpcErrorCode.NOT_FOUND, UNKNOWN_RUN_MESSAGE);
+    }
+    return run.approvePlan(requestId, profile);
   }
 
   cwdOf(runId: string): string | null {

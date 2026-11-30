@@ -171,11 +171,18 @@ export const ParamsSchemas = {
     sessionId: NonEmptyString,
     profile: z.enum(PermissionProfile),
   }),
-  "session/approvePlan": z.strictObject({
-    sessionId: NonEmptyString,
-    requestId: NonEmptyString,
-    profile: z.enum(PermissionProfile),
-  }),
+  "session/approvePlan": z
+    .strictObject({
+      requestId: NonEmptyString,
+      profile: z.enum(PermissionProfile),
+      sessionId: NonEmptyString.optional(),
+      runId: NonEmptyString.optional(),
+    })
+    .refine(
+      ({ sessionId, runId }) =>
+        (sessionId === undefined) !== (runId === undefined),
+      { message: PERMISSION_TARGET_MESSAGE },
+    ),
   "attachments/stage": z.strictObject({
     name: z.string().min(1).max(255),
     mimeType: z.enum(ImageMimeType),
@@ -435,7 +442,7 @@ const resultSchemaDefinitions = {
   "session/prompt": z.strictObject({ accepted: z.literal(true) }),
   "session/compact": z.strictObject({ accepted: z.literal(true) }),
   "session/setProfile": SessionViewSchema,
-  "session/approvePlan": SessionViewSchema,
+  "session/approvePlan": z.strictObject({ ok: z.literal(true) }),
   "attachments/stage": AttachmentViewSchema,
   "attachments/get": z.strictObject({
     mimeType: z.enum(ImageMimeType),

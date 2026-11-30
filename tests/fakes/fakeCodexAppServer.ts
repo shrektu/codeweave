@@ -748,6 +748,7 @@ export function specFor(
     account: CODEX_RIG_ACCOUNT,
     cwd,
     profile,
+    nativePlan: true,
     runId,
     executable: CODEX_RIG_EXECUTABLE,
     ...(tools === undefined ? {} : { tools }),

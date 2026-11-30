@@ -294,6 +294,7 @@ function createAgyLimitProbe(
         account,
         cwd: account.configDir,
         profile: PermissionProfile.plan,
+        nativePlan: false,
         runId,
         executable,
       }),
@@ -319,6 +320,7 @@ function createConsoleLimitProbe(
       account,
       cwd: account.configDir,
       profile: PermissionProfile.plan,
+      nativePlan: false,
       runId: `${PROBE_RUN_ID_PREFIX}${randomUUID()}`,
       executable,
     });

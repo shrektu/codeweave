@@ -317,6 +317,8 @@ export function makeSettings(
     defaultWorkspace: null,
     defaultWorkspaceResolved: "/home/user",
     recentFolders: [],
+    permissionAllowlist: [],
+    folderAllowlists: {},
     ...overrides,
   };
 }

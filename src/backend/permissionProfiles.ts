@@ -146,7 +146,10 @@ export function answerOptionRecord(
     throw new IpcError(IpcErrorCode.NOT_FOUND, UNKNOWN_PERMISSION_MESSAGE);
   }
   if (visibleOnly && !isVisibleOption(record, optionId)) {
-    throw new IpcError(IpcErrorCode.CONFLICT, HIDDEN_PERMISSION_OPTION_MESSAGE);
+    throw new IpcError(
+      IpcErrorCode.VALIDATION,
+      HIDDEN_PERMISSION_OPTION_MESSAGE,
+    );
   }
   const began = beginAnswer(record, optionId);
   if (!began.ok) {

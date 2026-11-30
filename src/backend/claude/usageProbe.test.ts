@@ -299,6 +299,7 @@ it("probe_prompts_exactly_usage", async () => {
       account: ACCOUNT,
       cwd: ACCOUNT.configDir,
       profile: PermissionProfile.plan,
+      nativePlan: false,
       runId: RUN_ID,
       executable: EXECUTABLE,
     },

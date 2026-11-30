@@ -1,4 +1,4 @@
-import type { WorktreeState } from "../domain/types";
+import type { PermissionProfile, WorktreeState } from "../domain/types";
 import { AllowScope } from "../domain/permissionAllowlist";
 import { SWITCH_LOG_SNAPSHOT_LIMIT } from "../shared/constants";
 import {
@@ -78,6 +78,7 @@ interface PermissionTarget {
   readonly cwd: string | null;
   canAllowOnce(requestId: string): void;
   answerAllowOnce(requestId: string): void;
+  approvePlan(requestId: string, profile: PermissionProfile): Promise<void>;
 }
 
 function currentView(service: SessionService): SessionView {
@@ -190,6 +191,8 @@ export function createHandlers({
         answerAllowOnce: (requestId) => {
           flowRuns.answerAllowOnce(runId, requestId);
         },
+        approvePlan: (requestId, profile) =>
+          flowRuns.approvePlan(runId, requestId, profile),
       };
     }
     if (sessionId === undefined) {
@@ -204,6 +207,8 @@ export function createHandlers({
       answerAllowOnce: (requestId) => {
         service.answerAllowOnce(requestId);
       },
+      approvePlan: (requestId, profile) =>
+        service.approvePlan(requestId, profile),
     };
   };
   const resumeSession = async (sessionId: string): Promise<SessionView> => {
@@ -298,10 +303,9 @@ export function createHandlers({
       await service.setProfile(profile);
       return currentView(service);
     },
-    "session/approvePlan": async ({ sessionId, requestId, profile }) => {
-      const service = requireMain(sessions, sessionId);
-      await service.approvePlan(requestId, profile);
-      return currentView(service);
+    "session/approvePlan": async ({ requestId, profile, sessionId, runId }) => {
+      await permissionTarget(sessionId, runId).approvePlan(requestId, profile);
+      return { ok: true };
     },
     "attachments/stage": (params) => attachments.stage(params),
     "attachments/get": ({ sessionId, id }) => attachments.read(sessionId, id),

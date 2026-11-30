@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import type { AgentEvent, PermissionOption } from "../domain/events";
 import { INITIAL_SESSION_STATE } from "../domain/sessionReducer";
+import { IpcErrorCode } from "../shared/protocol";
 import { PermissionProfile, ProviderId, type Account } from "../domain/types";
 
 import { settled } from "../../tests/fakes/settle";
@@ -436,6 +437,23 @@ it("sends_the_prompt_unchanged_without_a_preamble", async () => {
   expect(rig.prompts[ACCOUNT.id]).toEqual(["plain"]);
   expect(rig.specs[0]).not.toHaveProperty("tools");
   expect(rig.service.view()?.orchestrate).toBe(false);
+});
+
+it("orchestrator_session_in_plan_does_not_use_native_plan_mode", async () => {
+  const rig = await openToolRig();
+  await rig.service.start(
+    { cwd: rig.cwd, profile: PermissionProfile.plan },
+    { tools: TOOLS, preamble: PREAMBLE },
+  );
+
+  expect(rig.specs[0]?.nativePlan).toBe(false);
+});
+
+it("main_session_in_plan_uses_native_plan_mode", async () => {
+  const rig = await openToolRig();
+  await rig.service.start({ cwd: rig.cwd, profile: PermissionProfile.plan });
+
+  expect(rig.specs[0]?.nativePlan).toBe(true);
 });
 
 it("passes_tools_on_rotation_and_repeats_the_preamble_for_the_new_handle", async () => {
@@ -1442,6 +1460,25 @@ it("permission_answer_rejects_hidden_allow_always", async () => {
   expect(() => {
     rig.service.answerPermission("req-hidden-always", EXEC_ALLOW_ALWAYS);
   }).toThrow("does not offer that option");
+  expect(rig.answers).toEqual([]);
+});
+
+it("answer_permission_hidden_option_is_validation_error", async () => {
+  const rig = await openModeRig({ profile: PermissionProfile.plan });
+  await rig.untilTurnStarted();
+  rig.emit(switchModeEvent("req-hidden-validation"));
+  await settled(() => {
+    expect(rig.service.view()?.permissions).toHaveLength(1);
+  });
+
+  let caught: unknown = null;
+  try {
+    rig.service.answerPermission("req-hidden-validation", EXIT_PLAN_BYPASS);
+  } catch (error: unknown) {
+    caught = error;
+  }
+
+  expect(caught).toMatchObject({ code: IpcErrorCode.VALIDATION });
   expect(rig.answers).toEqual([]);
 });
 

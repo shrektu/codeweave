@@ -250,6 +250,22 @@ describe("acp adapter plan mode", () => {
     expect(agentOf(rig).modeCalls).toEqual(["plan"]);
   });
 
+  it("flow_node_plan_profile_uses_default_native_mode", async () => {
+    const rig = await createRig();
+
+    await rig.startFlowNode(PermissionProfile.plan);
+
+    expect(agentOf(rig).modeCalls).toEqual(["default"]);
+  });
+
+  it("main_session_plan_profile_uses_native_plan_mode", async () => {
+    const rig = await createRig();
+
+    await rig.start(PermissionProfile.plan);
+
+    expect(agentOf(rig).modeCalls).toEqual(["plan"]);
+  });
+
   it("switching_to_plan_mid_session_sets_acp_plan_mode", async () => {
     const rig = await createRig();
     const { handle } = await startHandle(rig, PermissionProfile.ask);
@@ -257,6 +273,18 @@ describe("acp adapter plan mode", () => {
     await handle.setProfile(PermissionProfile.plan);
 
     expect(agentOf(rig).modeCalls).toEqual(["default", "plan"]);
+  });
+
+  it("orchestrator_switch_to_plan_mid_session_keeps_default_mode", async () => {
+    const rig = await createRig();
+    const result = await rig.startFlowNode(PermissionProfile.ask);
+    if (!result.ok) {
+      throw new Error(`start failed: ${result.reason}: ${result.message}`);
+    }
+
+    await result.handle.setProfile(PermissionProfile.plan);
+
+    expect(agentOf(rig).modeCalls).toEqual(["default", "default"]);
   });
 
   it("switching_from_plan_to_ask_sets_default_mode", async () => {

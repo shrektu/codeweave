@@ -301,6 +301,8 @@ it("legacy_storage_files_load_unchanged", async () => {
     defaultWorkspace: null,
     defaultWorkspaceResolved: rig.homeDir,
     recentFolders: [],
+    permissionAllowlist: [],
+    folderAllowlists: {},
   });
 });
 

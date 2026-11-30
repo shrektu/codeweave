@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -200,6 +201,8 @@ describe("agy adapter environment", () => {
       CODEWEAVE_AGY_WORKTREE: rig.cwd,
       CODEWEAVE_AGY_HOME: "/home/jane",
       CODEWEAVE_AGY_PROTECTED: '["/home/jane/.ssh"]',
+      CODEWEAVE_AGY_SETTINGS_FILE: rig.settingsFile,
+      CODEWEAVE_AGY_FOLDER: await realpath(rig.cwd),
     });
     expect(rig.container.agySpawns()).toHaveLength(1);
     expect(rig.container.probeSpawns()).toHaveLength(1);

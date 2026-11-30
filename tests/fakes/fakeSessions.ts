@@ -88,6 +88,7 @@ export function fakeFlowRuns(
     answerPermission: () => undefined,
     answerAllowOnce: () => undefined,
     canAllowOnce: () => undefined,
+    approvePlan: () => Promise.resolve(),
     cwdOf: () => null,
     isOpen: () => false,
     hasOpenRuns: () => false,
