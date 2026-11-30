@@ -27,10 +27,11 @@ import {
   type SetSessionConfigOptionResponse,
   type SetSessionModeRequest,
   type Stream,
+  type ToolCallUpdate,
 } from "@agentclientprotocol/sdk";
 import type { Usage } from "@agentclientprotocol/sdk/unstable";
 
-import type { AgentEvent } from "../../domain/events";
+import type { AgentEvent, FileDiff } from "../../domain/events";
 import { PermissionProfile } from "../../domain/types";
 import {
   AgentStartFailure,
@@ -66,10 +67,12 @@ import {
   turnUsageEvent,
 } from "./acpEvents";
 import { buildClaudeLaunch } from "./launch";
+import { claudeProposedDiffs } from "./proposedEdits";
 import { buildNewSessionRequest } from "./toolAccess";
 
 const IMAGE_UNSUPPORTED_MESSAGE = "This Claude agent does not accept images";
 const COMPACT_COMMAND_TEXT = "/compact";
+const PERMISSION_EDIT_KIND = "edit";
 
 export interface ClaudeAcpDeps {
   readonly processes: AgentProcesses;
@@ -200,6 +203,7 @@ interface OpenedSession {
 class ClaudeAcpSession implements AgentHandle {
   readonly accountId: string;
   readonly runId: string;
+  private readonly cwd: string;
   nativeSessionId: string | null = null;
   resumed = false;
   private readonly agentProcess: AgentProcess;
@@ -223,6 +227,7 @@ class ClaudeAcpSession implements AgentHandle {
   constructor(spec: AgentStartSpec, agentProcess: AgentProcess) {
     this.accountId = spec.account.id;
     this.runId = spec.runId;
+    this.cwd = spec.cwd;
     this.nativePlan = spec.nativePlan;
     this.agentProcess = agentProcess;
     this.exitSignal = new Promise((resolve) => {
@@ -509,25 +514,54 @@ class ClaudeAcpSession implements AgentHandle {
       return Promise.resolve(CANCELLED);
     }
     const requestId = randomUUID();
-    const { toolCall } = params;
-    return new Promise((resolve) => {
+    const answer = new Promise<RequestPermissionResponse>((resolve) => {
       this.pending.set(requestId, {
         optionIds: new Set(params.options.map((option) => option.optionId)),
         resolve,
       });
-      this.emit({
-        type: "permission_request",
-        requestId,
-        toolCallId: toolCall.toolCallId,
-        title: toolCall.title ?? "",
-        kind: toolCall.kind ?? DEFAULT_TOOL_KIND,
-        ...(toolCall.rawInput === undefined
-          ? {}
-          : { rawInput: toolCall.rawInput }),
-        locations: (toolCall.locations ?? []).map((location) => location.path),
-        options: params.options.map(toPermissionOption),
-      });
     });
+    void this.emitPermissionRequest(requestId, params);
+    return answer;
+  }
+
+  private async emitPermissionRequest(
+    requestId: string,
+    params: RequestPermissionRequest,
+  ): Promise<void> {
+    const { toolCall } = params;
+    const kind = toolCall.kind ?? DEFAULT_TOOL_KIND;
+    const proposedDiffs = await this.proposedDiffsOf(toolCall, kind);
+    if (!this.pending.has(requestId)) {
+      return;
+    }
+    this.emit({
+      type: "permission_request",
+      requestId,
+      toolCallId: toolCall.toolCallId,
+      title: toolCall.title ?? "",
+      kind,
+      ...(toolCall.rawInput === undefined
+        ? {}
+        : { rawInput: toolCall.rawInput }),
+      locations: (toolCall.locations ?? []).map((location) => location.path),
+      ...(proposedDiffs.length === 0 ? {} : { proposedDiffs }),
+      options: params.options.map(toPermissionOption),
+    });
+  }
+
+  private async proposedDiffsOf(
+    toolCall: ToolCallUpdate,
+    kind: string,
+  ): Promise<FileDiff[]> {
+    if (kind !== PERMISSION_EDIT_KIND) {
+      return [];
+    }
+    try {
+      return await claudeProposedDiffs(toolCall.rawInput, this.cwd);
+    } catch (error) {
+      console.warn(`proposed diff failed: ${this.runId}`, error);
+      return [];
+    }
   }
 
   private cancelPending(): void {

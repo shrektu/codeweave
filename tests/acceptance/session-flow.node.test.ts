@@ -150,6 +150,7 @@ it("ask_permission_snapshot_and_exact_option_answer", async () => {
       command: "pnpm test",
       suggestedRule: { kind: "command", prefix: "pnpm test" },
       seq: 1,
+      proposedDiffs: [],
       options: [
         { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
         { optionId: "reject-once", name: "Reject", kind: "reject_once" },
@@ -229,6 +230,42 @@ it("unattended_auto_answers_read_edit_and_denies_sudo", async () => {
     { outcome: "selected", optionId: "reject-once" },
   ]);
   expect((await rig.session()).permissions).toEqual([]);
+});
+
+it("edit_review_never_blocks_auto_answered_requests", async () => {
+  const profiles = ["accept-edits", "unattended", "bypass"] as const;
+
+  for (const profile of profiles) {
+    const rig = await open();
+    await rig.call("session/start", startParams(rig, profile));
+    const file = join(rig.cwd, "a.ts");
+    agentOf(rig).enqueue([
+      {
+        type: "permission",
+        toolCallId: "e1",
+        title: "Edit a.ts",
+        kind: "edit",
+        rawInput: { file_path: file },
+        content: [
+          { type: "diff", path: file, oldText: "old\n", newText: "new\n" },
+        ],
+        paths: [file],
+        options: DEFAULT_PERMISSION_OPTIONS,
+      },
+      END_TURN,
+    ]);
+
+    await rig.call("session/prompt", {
+      sessionId: (await rig.session()).id,
+      text: "edit it",
+    });
+    await turnEnded(rig);
+
+    expect(agentOf(rig).permissionOutcomes, profile).toEqual([
+      { outcome: "selected", optionId: "allow-once" },
+    ]);
+    expect((await rig.session()).permissions, profile).toEqual([]);
+  }
 });
 
 it("ui_reconnect_restores_pending_permission", async () => {

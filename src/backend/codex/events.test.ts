@@ -100,6 +100,7 @@ describe("codex item mapping: edits and searches", () => {
     expect(fileChangeOf(change)).toEqual({
       itemId: "f1",
       paths: ["/w/a.ts", "/w/b.ts"],
+      diffs: [],
     });
     expect(fileChangeOf(item(commandItem("c", "ls", "inProgress")))).toBeNull();
   });
@@ -695,5 +696,47 @@ describe("codex profile and permission mapping", () => {
       { optionId: "grant", name: "Grant", kind: "allow_once" },
       { optionId: "deny", name: "Deny", kind: "reject_once" },
     ]);
+  });
+});
+
+describe("codex proposed diffs of a file change", () => {
+  const RAW_DIFF = [
+    "diff --git a/src/a.ts b/src/a.ts",
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -1 +1 @@",
+    "-old",
+    "+new",
+  ].join("\n");
+
+  it("file_change_carries_its_stripped_patch", () => {
+    const change = item(
+      fileChangeItem("f2", ["/w/a.ts", "/w/b.ts"], "inProgress", [
+        RAW_DIFF,
+        "",
+      ]),
+    );
+
+    expect(fileChangeOf(change)).toEqual({
+      itemId: "f2",
+      paths: ["/w/a.ts", "/w/b.ts"],
+      diffs: [
+        {
+          path: "/w/a.ts",
+          change: "modified",
+          patch: "@@ -1 +1 @@\n-old\n+new",
+        },
+      ],
+    });
+  });
+
+  it("codex_empty_diff_is_dropped", () => {
+    const change = item(fileChangeItem("f3", ["/w/a.ts"], "inProgress", [""]));
+
+    expect(fileChangeOf(change)).toEqual({
+      itemId: "f3",
+      paths: ["/w/a.ts"],
+      diffs: [],
+    });
   });
 });

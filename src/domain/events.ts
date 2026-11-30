@@ -92,6 +92,7 @@ export type AgentEvent =
       readonly kind: string;
       readonly rawInput?: unknown;
       readonly locations: readonly string[];
+      readonly proposedDiffs?: readonly FileDiff[];
       readonly options: readonly PermissionOption[];
     }
   | {

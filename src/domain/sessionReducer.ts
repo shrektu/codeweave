@@ -246,6 +246,7 @@ function addPermission(
     ...(command === undefined ? {} : { command }),
     ...(plan === undefined ? {} : { plan }),
     seq: state.nextSeq,
+    proposedDiffs: event.proposedDiffs ?? [],
     options: event.options,
   });
   return {

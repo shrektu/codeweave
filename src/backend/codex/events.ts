@@ -18,12 +18,11 @@ import { PermissionProfile } from "../../domain/types";
 import {
   DEFAULT_TOOL_KIND,
   DIFF_MAX_FILE_BYTES,
-  DIFF_MAX_PATCH_CHARS,
   OPTION_KIND_ALLOW_ALWAYS,
   OPTION_KIND_ALLOW_ONCE,
   OPTION_KIND_REJECT_ONCE,
 } from "../constants";
-import { computeFileDiff } from "../fileDiff";
+import { computeFileDiff, strippedDiffOf } from "../fileDiff";
 import { SnapshotKind, type FileSnapshot } from "../fileSnapshot";
 
 import {
@@ -173,7 +172,7 @@ function toolStatus(
 
 export function fileChangeOf(
   item: ThreadItem,
-): { itemId: string; paths: string[] } | null {
+): { itemId: string; paths: string[]; diffs: FileDiff[] } | null {
   const parsed = KnownThreadItemSchema.safeParse(item);
   if (!parsed.success || parsed.data.type !== CodexItemType.fileChange) {
     return null;
@@ -181,6 +180,9 @@ export function fileChangeOf(
   return {
     itemId: parsed.data.id,
     paths: parsed.data.changes.map((change) => change.path),
+    diffs: fileChangeDiffs(parsed.data).filter(
+      (diff) => !("patch" in diff) || diff.patch !== "",
+    ),
   };
 }
 
@@ -252,8 +254,6 @@ export function mapItemStarted(item: ThreadItem): AgentEvent[] {
   ];
 }
 
-const HUNK_LINE_PREFIX = "@@";
-const LINE_BREAK = "\n";
 const CODEX_CHANGE_ADD = "add";
 const CODEX_CHANGE_DELETE = "delete";
 
@@ -265,14 +265,6 @@ function textSnapshot(text: string): FileSnapshot {
     return { kind: SnapshotKind.binary };
   }
   return { kind: SnapshotKind.text, text };
-}
-
-function stripDiffHeaders(diff: string): string {
-  const lines = diff.split(LINE_BREAK);
-  const hunkIndex = lines.findIndex((line) =>
-    line.startsWith(HUNK_LINE_PREFIX),
-  );
-  return hunkIndex === -1 ? diff : lines.slice(hunkIndex).join(LINE_BREAK);
 }
 
 function changeTypeOf(kindType: string | undefined): FileChange {
@@ -311,10 +303,7 @@ function fileChangeDiff(change: FileChangeEntry): FileDiff | null {
       kind: SnapshotKind.missing,
     });
   }
-  const patch = stripDiffHeaders(change.diff);
-  return patch.length > DIFF_MAX_PATCH_CHARS
-    ? { path, change: FileChange.modified, omitted: DiffOmission.tooLarge }
-    : { path, change: FileChange.modified, patch };
+  return strippedDiffOf(path, FileChange.modified, change.diff);
 }
 
 function fileChangeDiffs(
@@ -411,6 +400,7 @@ export function fileChangePermission(
   requestId: string,
   itemId: string,
   locations: readonly string[],
+  proposedDiffs: readonly FileDiff[],
 ): PermissionRequestEvent {
   return {
     type: "permission_request",
@@ -419,6 +409,7 @@ export function fileChangePermission(
     title: TITLE_EDIT_FILES,
     kind: TOOL_KIND_EDIT,
     locations,
+    ...(proposedDiffs.length === 0 ? {} : { proposedDiffs }),
     options: COMMAND_OPTIONS,
   };
 }

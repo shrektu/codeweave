@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createV2EventMapper } from "./events";
 import { parseOpencodeV2Event, type OpencodeV2Event } from "./protocol";
 import { ProviderId } from "../../../domain/types";
+import type { AgentEvent, FileDiff } from "../../../domain/events";
 
 const OWN = "ses_own";
 const CHILD = "ses_child";
@@ -653,5 +654,158 @@ describe("v2 model events", () => {
     );
 
     expect(mapped).toEqual([]);
+  });
+});
+
+const V2_HEADERED_PATCH = [
+  "--- a/src/a.ts",
+  "+++ b/src/a.ts",
+  "@@ -1 +1 @@",
+  "-old",
+  "+new",
+].join("\n");
+const V2_STRIPPED_PATCH = "@@ -1 +1 @@\n-old\n+new";
+const V2_FILES = [
+  {
+    file: "src/a.ts",
+    patch: V2_HEADERED_PATCH,
+    additions: 1,
+    deletions: 1,
+    status: "modified",
+  },
+  {
+    file: "src/new.ts",
+    patch: V2_HEADERED_PATCH,
+    additions: 1,
+    deletions: 0,
+    status: "added",
+  },
+  {
+    file: "src/gone.ts",
+    patch: V2_HEADERED_PATCH,
+    additions: 0,
+    deletions: 1,
+    status: "deleted",
+  },
+  {
+    file: "src/other.ts",
+    patch: V2_HEADERED_PATCH,
+    additions: 1,
+    deletions: 1,
+    status: "renamed",
+  },
+];
+const V2_FILE_DIFFS: FileDiff[] = [
+  {
+    path: resolve(CWD, "src/a.ts"),
+    change: "modified",
+    patch: V2_STRIPPED_PATCH,
+  },
+  {
+    path: resolve(CWD, "src/new.ts"),
+    change: "created",
+    patch: V2_STRIPPED_PATCH,
+  },
+  {
+    path: resolve(CWD, "src/gone.ts"),
+    change: "deleted",
+    patch: V2_STRIPPED_PATCH,
+  },
+  {
+    path: resolve(CWD, "src/other.ts"),
+    change: "modified",
+    patch: V2_STRIPPED_PATCH,
+  },
+];
+
+function editEvent(
+  resources: readonly string[],
+  proposedDiffs: readonly FileDiff[],
+): AgentEvent {
+  const [filePath] = resources;
+  return {
+    type: "permission_request",
+    requestId: "per_1",
+    toolCallId: "per_1",
+    title: "Edit file",
+    kind: "edit",
+    rawInput: { file_path: resolve(CWD, filePath ?? "") },
+    locations: resources.map((path) => resolve(CWD, path)),
+    proposedDiffs,
+    options: PERMISSION_OPTIONS,
+  };
+}
+
+function mappedEdit(metadata: unknown): AgentEvent[] {
+  return createV2EventMapper(OWN, CWD).map(
+    asked(OWN, {
+      action: "edit",
+      resources: ["src/a.ts"],
+      metadata,
+    }),
+  );
+}
+
+describe("v2 edit permission diffs", () => {
+  it("files_metadata_becomes_proposed_diffs", () => {
+    const mapper = createV2EventMapper(OWN, CWD);
+
+    expect(
+      mapper.map(
+        asked(OWN, {
+          action: "edit",
+          resources: ["src/a.ts"],
+          metadata: { files: V2_FILES },
+        }),
+      ),
+    ).toEqual([editEvent(["src/a.ts"], V2_FILE_DIFFS)]);
+  });
+
+  it("diff_and_filepath_metadata_becomes_a_proposed_diff", () => {
+    const mapper = createV2EventMapper(OWN, CWD);
+
+    expect(
+      mapper.map(
+        asked(OWN, {
+          action: "edit",
+          resources: ["src/b.ts"],
+          metadata: { filepath: "src/b.ts", diff: V2_HEADERED_PATCH },
+        }),
+      ),
+    ).toEqual([
+      editEvent(
+        ["src/b.ts"],
+        [
+          {
+            path: resolve(CWD, "src/b.ts"),
+            change: "modified",
+            patch: V2_STRIPPED_PATCH,
+          },
+        ],
+      ),
+    ]);
+  });
+
+  it("malformed_v2_metadata_yields_no_diffs", () => {
+    const expected = [
+      {
+        type: "permission_request",
+        requestId: "per_1",
+        toolCallId: "per_1",
+        title: "Edit file",
+        kind: "edit",
+        rawInput: { file_path: resolve(CWD, "src/a.ts") },
+        locations: [resolve(CWD, "src/a.ts")],
+        options: PERMISSION_OPTIONS,
+      },
+    ];
+
+    for (const metadata of [
+      { files: [{ file: 7, patch: null }] },
+      { diff: 7, filepath: "src/a.ts" },
+      "not-an-object",
+    ]) {
+      expect(mappedEdit(metadata), JSON.stringify(metadata)).toEqual(expected);
+    }
   });
 });

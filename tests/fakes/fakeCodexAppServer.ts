@@ -201,15 +201,16 @@ export function fileChangeItem(
   id: string,
   paths: readonly string[],
   status: string,
+  diffs: readonly string[] = [],
 ): Json {
   return {
     type: "fileChange",
     id,
     status,
-    changes: paths.map((path) => ({
+    changes: paths.map((path, index) => ({
       path,
       kind: { type: "update", move_path: null },
-      diff: "",
+      diff: diffs[index] ?? "",
     })),
   };
 }

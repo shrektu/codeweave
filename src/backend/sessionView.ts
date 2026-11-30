@@ -98,6 +98,7 @@ function pendingPermissions(input: SessionViewInput): PermissionView[] {
         ...(record.plan === undefined ? {} : { plan: record.plan }),
         ...(suggested === undefined ? {} : { suggestedRule: suggested }),
         seq: record.seq,
+        proposedDiffs: record.proposedDiffs.map((diff) => ({ ...diff })),
         options: visibleOptions(record).map((option) => ({ ...option })),
       },
     ];

@@ -321,6 +321,7 @@ describe("session reducer: permissions", () => {
         title: "Read file",
         kind: "read",
         seq: 0,
+        proposedDiffs: [],
         options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
       }),
       state: "resolved",
@@ -625,6 +626,68 @@ describe("session reducer: plan requests", () => {
     expect(state.permissions[0]).toMatchObject({
       state: "expired",
       plan: "# Plan\n\n1. Read\n2. Write",
+    });
+  });
+});
+
+describe("session reducer: proposed diffs of a permission", () => {
+  const DIFF = {
+    path: "/w/a.ts",
+    change: "modified" as const,
+    patch: "@@ -1 +1 @@\n-old\n+new",
+  };
+
+  it("permission_request_carries_proposed_diffs", () => {
+    const state = reduceAll([
+      {
+        type: "permission_request",
+        requestId: "r1",
+        toolCallId: "t1",
+        title: "Edit a.ts",
+        kind: "edit",
+        locations: ["/w/a.ts"],
+        proposedDiffs: [DIFF],
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      },
+    ]);
+
+    expect(state.permissions[0]?.proposedDiffs).toEqual([DIFF]);
+  });
+
+  it("permission_request_without_diffs_stores_an_empty_list", () => {
+    const state = reduceAll([
+      {
+        type: "permission_request",
+        requestId: "r1",
+        toolCallId: "t1",
+        title: "Run ls",
+        kind: "execute",
+        locations: [],
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      },
+    ]);
+
+    expect(state.permissions[0]?.proposedDiffs).toEqual([]);
+  });
+
+  it("expired_permission_keeps_its_proposed_diffs", () => {
+    const state = reduceAll([
+      {
+        type: "permission_request",
+        requestId: "r1",
+        toolCallId: "t1",
+        title: "Edit a.ts",
+        kind: "edit",
+        locations: ["/w/a.ts"],
+        proposedDiffs: [DIFF],
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      },
+      { type: "turn_end", stopReason: "end_turn" },
+    ]);
+
+    expect(state.permissions[0]).toMatchObject({
+      state: "expired",
+      proposedDiffs: [DIFF],
     });
   });
 });

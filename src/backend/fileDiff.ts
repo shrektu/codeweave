@@ -11,6 +11,23 @@ import {
 import { SnapshotKind, type FileSnapshot } from "./fileSnapshot";
 
 const LINE_SEPARATOR = "\n";
+const HUNK_LINE_PREFIX = "@@";
+
+export function stripDiffHeaders(diff: string): string {
+  const lines = diff.split(LINE_SEPARATOR);
+  const hunkIndex = lines.findIndex((line) =>
+    line.startsWith(HUNK_LINE_PREFIX),
+  );
+  return hunkIndex === -1 ? diff : lines.slice(hunkIndex).join(LINE_SEPARATOR);
+}
+
+export function strippedDiffOf(
+  path: string,
+  change: FileChange,
+  diff: string,
+): FileDiff {
+  return finalizePatch(path, change, [stripDiffHeaders(diff)]);
+}
 
 function changeOf(before: FileSnapshot, after: FileSnapshot): FileChange {
   if (before.kind === SnapshotKind.missing) {

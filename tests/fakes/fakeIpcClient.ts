@@ -258,6 +258,7 @@ export function makePermission(
     title: "Run tests",
     command: "pnpm test",
     seq: 0,
+    proposedDiffs: [],
     options: [
       { optionId: "opt-always", name: "Always allow", kind: "allow_always" },
       { optionId: "opt-once", name: "Allow this once", kind: "allow_once" },

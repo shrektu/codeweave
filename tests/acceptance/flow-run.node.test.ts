@@ -463,6 +463,50 @@ it("flow_run_review_changes_requested_reruns_target_with_findings", async () => 
   );
 });
 
+it("flow_node_edit_request_not_pending", async () => {
+  const rig = await openFlowRig();
+  const file = join(rig.cwd, "src", "login.ts");
+  const release = Promise.withResolvers<undefined>();
+  scriptTurns(
+    rig,
+    [
+      {
+        type: "permission",
+        toolCallId: "e1",
+        title: "Edit src/login.ts",
+        kind: "edit",
+        rawInput: { file_path: file },
+        content: [
+          { type: "diff", path: file, oldText: "old\n", newText: "new\n" },
+        ],
+        paths: [file],
+        options: DEFAULT_PERMISSION_OPTIONS,
+      },
+      { type: "gate", until: release.promise },
+      END_TURN,
+    ],
+    say("Looks correct.\nVERDICT: APPROVED"),
+  );
+
+  await startFlow(rig, "build-review");
+  await settled(() => {
+    expect(agentOf(rig).permissionOutcomes).toHaveLength(1);
+  });
+
+  expect((await nodeSession(rig)).permissions).toEqual([]);
+
+  release.resolve(undefined);
+  const view = await untilStatus(rig, "done");
+
+  expect(nodeSummary(view)).toEqual([
+    ["build", "done", 1],
+    ["review", "done", 1],
+  ]);
+  expect(agentOf(rig).permissionOutcomes).toEqual([
+    { outcome: "selected", optionId: "allow-once" },
+  ]);
+});
+
 it("flow_run_rounds_exhausted_pauses_then_another_round_and_stop", async () => {
   const rig = await openFlowRig();
   const changes = say("Still wrong.\nVERDICT: CHANGES_REQUESTED");

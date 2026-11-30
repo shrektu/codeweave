@@ -1,4 +1,4 @@
-import type { PermissionOption } from "./events";
+import type { FileDiff, PermissionOption } from "./events";
 
 export const SWITCH_MODE_KIND = "switch_mode";
 const ALWAYS_OPTION_KIND = "allow_always";
@@ -12,6 +12,7 @@ export interface PermissionBase {
   readonly command?: string;
   readonly plan?: string;
   readonly seq: number;
+  readonly proposedDiffs: readonly FileDiff[];
   readonly options: readonly PermissionOption[];
 }
 
@@ -118,6 +119,7 @@ export function expireAll(
           ...(record.command === undefined ? {} : { command: record.command }),
           ...(record.plan === undefined ? {} : { plan: record.plan }),
           seq: record.seq,
+          proposedDiffs: record.proposedDiffs,
           options: record.options,
           state: "expired",
         },

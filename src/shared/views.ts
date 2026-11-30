@@ -224,6 +224,7 @@ export const PermissionViewSchema = z.strictObject({
   plan: z.string().optional(),
   suggestedRule: AllowRuleSchema.optional(),
   seq: z.number().int(),
+  proposedDiffs: z.array(FileDiffViewSchema).default([]),
   options: z
     .array(
       z.strictObject({

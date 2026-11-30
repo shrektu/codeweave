@@ -8,11 +8,13 @@ import {
   FileChange,
   UsageReportMode,
   type AgentEvent,
+  type FileDiff,
   type TokenCounts,
 } from "../../../domain/events";
 import { ProviderId } from "../../../domain/types";
 import { OPENCODE_COST_CURRENCY } from "../../../domain/constants";
 import { DEFAULT_TOOL_KIND } from "../../constants";
+import { strippedDiffOf } from "../../fileDiff";
 import {
   TITLE_EDIT_FILE,
   TITLE_FETCH_URL,
@@ -51,6 +53,7 @@ interface PermissionDetails {
   readonly kind: string;
   readonly rawInput?: unknown;
   readonly locations: string[];
+  readonly proposedDiffs?: readonly FileDiff[];
 }
 
 function sessionOf(event: OpencodeV2Event): string | undefined {
@@ -72,17 +75,69 @@ function outputOf(
   return texts.length === 0 ? undefined : texts.join("");
 }
 
+const EDIT_FILE_CHANGES: Readonly<Record<string, FileChange>> = {
+  added: FileChange.created,
+  deleted: FileChange.deleted,
+  modified: FileChange.modified,
+};
+
+const MetadataFileSchema = z.looseObject({
+  file: z.string(),
+  patch: z.string(),
+  status: z.string(),
+});
+
+const PermissionMetadataSchema = z.looseObject({
+  files: z.array(z.unknown()).optional(),
+  diff: z.string().optional(),
+  filepath: z.string().optional(),
+});
+
+function fileEntryDiff(entry: unknown, cwd: string): FileDiff | null {
+  const file = MetadataFileSchema.safeParse(entry);
+  if (!file.success || file.data.patch === "") {
+    return null;
+  }
+  return strippedDiffOf(
+    resolve(cwd, file.data.file),
+    EDIT_FILE_CHANGES[file.data.status] ?? FileChange.modified,
+    file.data.patch,
+  );
+}
+
+function proposedDiffsOf(metadata: unknown, cwd: string): FileDiff[] {
+  const parsed = PermissionMetadataSchema.safeParse(metadata);
+  if (!parsed.success) {
+    return [];
+  }
+  const { files, diff, filepath } = parsed.data;
+  const fromFiles = (files ?? []).flatMap((entry) => {
+    const fileDiff = fileEntryDiff(entry, cwd);
+    return fileDiff === null ? [] : [fileDiff];
+  });
+  if (fromFiles.length > 0 || diff === undefined || diff === "") {
+    return fromFiles;
+  }
+  if (filepath === undefined) {
+    return [];
+  }
+  return [strippedDiffOf(resolve(cwd, filepath), FileChange.modified, diff)];
+}
+
 function editDetails(
   resources: readonly string[],
   cwd: string,
+  metadata: unknown,
 ): PermissionDetails {
   const locations = [...new Set(resources.map((path) => resolve(cwd, path)))];
   const [filePath] = locations;
+  const proposedDiffs = proposedDiffsOf(metadata, cwd);
   return {
     title: TITLE_EDIT_FILE,
     kind: TOOL_KIND_EDIT,
     ...(filePath === undefined ? {} : { rawInput: { file_path: filePath } }),
     locations,
+    ...(proposedDiffs.length === 0 ? {} : { proposedDiffs }),
   };
 }
 
@@ -152,7 +207,7 @@ function permissionDetails(
       };
     }
     case OpencodeV2Action.edit:
-      return editDetails(data.resources, cwd);
+      return editDetails(data.resources, cwd, data.metadata);
     case OpencodeV2Action.webfetch:
       return { title: TITLE_FETCH_URL, kind: TOOL_KIND_FETCH, locations: [] };
     default:
