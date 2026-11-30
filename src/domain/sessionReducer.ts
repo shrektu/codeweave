@@ -11,6 +11,7 @@ import {
   createPermissionRecord,
   expireAll,
   settle,
+  SWITCH_MODE_KIND,
   type PermissionRecord,
 } from "./permissionRecords";
 import type { RouteSource } from "./routing";
@@ -100,6 +101,19 @@ function extractCommand(rawInput: unknown): string | undefined {
     typeof rawInput.command === "string"
   ) {
     return rawInput.command;
+  }
+  return undefined;
+}
+
+function extractPlan(rawInput: unknown): string | undefined {
+  if (
+    typeof rawInput === "object" &&
+    rawInput !== null &&
+    "plan" in rawInput &&
+    typeof rawInput.plan === "string" &&
+    rawInput.plan !== ""
+  ) {
+    return rawInput.plan;
   }
   return undefined;
 }
@@ -222,12 +236,15 @@ function addPermission(
     return state;
   }
   const command = extractCommand(event.rawInput);
+  const plan =
+    event.kind === SWITCH_MODE_KIND ? extractPlan(event.rawInput) : undefined;
   const record = createPermissionRecord({
     requestId: event.requestId,
     toolCallId: event.toolCallId,
     title: event.title,
     kind: event.kind,
     ...(command === undefined ? {} : { command }),
+    ...(plan === undefined ? {} : { plan }),
     seq: state.nextSeq,
     options: event.options,
   });

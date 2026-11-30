@@ -3,6 +3,11 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { parse } from "shell-quote";
 
 import {
+  permissionAllowed,
+  type AllowQuery,
+  type AllowRule,
+} from "../../domain/permissionAllowlist";
+import {
   decidePermission,
   type PermissionContext,
   type PermissionQuery,
@@ -143,10 +148,24 @@ function touchesAgentsDir(
   );
 }
 
+function allowQueryOf(
+  payload: AgyHookPayload,
+  query: PermissionQuery,
+): AllowQuery {
+  const { name } = payload.toolCall;
+  return {
+    kind: query.kind === "edit" ? "edit" : name,
+    title: name,
+    ...(query.command === undefined ? {} : { command: query.command }),
+    execute: query.kind === "execute",
+  };
+}
+
 export function decideAgyTool(
   payload: AgyHookPayload,
   profile: PermissionProfile,
   ctx: PermissionContext,
+  rules: readonly AllowRule[],
   realPaths?: readonly string[],
 ): AgyHookDecision {
   const [worktreeRoot] = ctx.worktreeRoots;
@@ -162,6 +181,12 @@ export function decideAgyTool(
     touchesAgentsDir(query, ctx.worktreeRoots)
   ) {
     return denyWith(HOOK_AGENTS_DIR_REASON);
+  }
+  if (
+    profile !== PermissionProfile.plan &&
+    permissionAllowed(allowQueryOf(payload, query), rules)
+  ) {
+    return ALLOW;
   }
   const decision = decidePermission(query, profile, ctx);
   switch (decision.action) {

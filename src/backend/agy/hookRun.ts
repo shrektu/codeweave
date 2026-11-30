@@ -2,13 +2,20 @@ import { isAbsolute } from "node:path";
 
 import { z } from "zod";
 
+import {
+  effectiveAllowlist,
+  type AllowRule,
+} from "../../domain/permissionAllowlist";
 import { PermissionProfile } from "../../domain/types";
+import { AllowRuleSchema } from "../../shared/views";
 
 import { realEditPaths, realPermissionContext } from "../permissionScope";
 
 import {
+  AGY_FOLDER_ENV,
   AGY_HOME_ENV,
   AGY_PROFILE_ENV,
+  AGY_SETTINGS_FILE_ENV,
   AGY_PROTECTED_ENV,
   AGY_SNAPSHOT_DIR_ENV,
   AGY_WORKTREE_ENV,
@@ -32,6 +39,7 @@ import { writeStepSnapshot, type StepSnapshotRequest } from "./snapshots";
 export interface HookRunDeps {
   readonly readInput: () => Promise<string>;
   readonly env: Readonly<Record<string, string | undefined>>;
+  readonly readText: (path: string) => Promise<string>;
   readonly write: (line: string) => void;
 }
 
@@ -46,9 +54,38 @@ const ScopeSchema = z.object({
   homeDir: z.string().min(1),
   protectedPaths: z.array(z.string()),
 });
+const AllowlistSettingsSchema = z.object({
+  permissionAllowlist: z.array(AllowRuleSchema).default([]),
+  folderAllowlists: z.record(z.string(), z.array(AllowRuleSchema)).default({}),
+});
 
 function rejected(reason: string): HookOutcome {
   return { decision: denyWith(reason), payload: null, worktreeRoot: "" };
+}
+
+async function allowRulesOf(deps: HookRunDeps): Promise<readonly AllowRule[]> {
+  const file = deps.env[AGY_SETTINGS_FILE_ENV];
+  if (file === undefined || file === "") {
+    return [];
+  }
+  try {
+    const raw: unknown = JSON.parse(await deps.readText(file));
+    const parsed = AllowlistSettingsSchema.safeParse(raw);
+    if (!parsed.success) {
+      return [];
+    }
+    const folder = deps.env[AGY_FOLDER_ENV];
+    return folder === undefined || folder === ""
+      ? parsed.data.permissionAllowlist
+      : effectiveAllowlist(
+          parsed.data.permissionAllowlist,
+          parsed.data.folderAllowlists,
+          folder,
+        );
+  } catch (error) {
+    console.warn(`agy allowlist settings unreadable: ${file}`, error);
+    return [];
+  }
 }
 
 async function decide(deps: HookRunDeps): Promise<HookOutcome> {
@@ -74,8 +111,15 @@ async function decide(deps: HookRunDeps): Promise<HookOutcome> {
     pathsOf(payload.data.toolCall.args, worktreeRoot),
     context,
   );
+  const rules = await allowRulesOf(deps);
   return {
-    decision: decideAgyTool(payload.data, profile.data, context, realPaths),
+    decision: decideAgyTool(
+      payload.data,
+      profile.data,
+      context,
+      rules,
+      realPaths,
+    ),
     payload: payload.data,
     worktreeRoot,
   };

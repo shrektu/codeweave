@@ -87,6 +87,9 @@ export const DEFAULT_TOOL_STATUS: ToolCallStatus = "pending";
 export const TOOL_OUTPUT_SEPARATOR = "\n";
 export const MODE_BYPASS = "bypassPermissions";
 export const MODE_DEFAULT = "default";
+export const MODE_PLAN = "plan";
+export const ACP_EXIT_PLAN_DEFAULT_OPTION_ID = "exit-plan-default";
+export const ACP_EXIT_PLAN_BYPASS_OPTION_ID = "exit-plan-bypass";
 export const MODEL_CONFIG_ID = "model";
 export const STDERR_TAIL_CHARS = 4096;
 export const PROCESS_EXITED_MESSAGE = "Agent process exited";
@@ -134,6 +137,17 @@ export const PROFILE_UNSUPPORTED_MESSAGE =
   "The permission profile is not available for this provider";
 export const ALLOW_ONCE_UNAVAILABLE_MESSAGE =
   "This permission request offers no allow-once option";
+export const UNKNOWN_PERMISSION_MESSAGE = "Unknown permission request";
+export const PLAN_APPROVAL_UNAVAILABLE_MESSAGE =
+  "This permission request does not carry a plan";
+export const PLAN_APPROVAL_PROFILE_MESSAGE =
+  "The plan cannot be approved into plan mode";
+export const PLAN_REQUEST_SETTLED_MESSAGE =
+  "The plan request was already answered";
+export const EXIT_PLAN_OPTION_UNAVAILABLE_MESSAGE =
+  "The plan approval offers no exit option";
+export const HIDDEN_PERMISSION_OPTION_MESSAGE =
+  "This permission request does not offer that option";
 export const FLOW_RUNNING_MESSAGE = "A flow is running";
 export const SESSION_START_STOPPED_MESSAGE =
   "The session was stopped before it started";

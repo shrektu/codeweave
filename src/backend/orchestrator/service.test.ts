@@ -107,7 +107,15 @@ class FakeMain implements SessionService {
     return undefined;
   }
 
+  canAllowOnce(): void {
+    return undefined;
+  }
+
   setProfile(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  approvePlan(): Promise<void> {
     return Promise.resolve();
   }
 

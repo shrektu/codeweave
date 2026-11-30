@@ -76,6 +76,7 @@ export interface FlowRunService {
   decide(params: ParamsMap["flow/decide"], note?: string): Promise<FlowRunView>;
   answerPermission(runId: string, requestId: string, optionId: string): void;
   answerAllowOnce(runId: string, requestId: string): void;
+  canAllowOnce(runId: string, requestId: string): void;
   cwdOf(runId: string): string | null;
   isOpen(runId: string): boolean;
   hasOpenRuns(): boolean;
@@ -307,6 +308,13 @@ class FlowRun {
       throw new IpcError(IpcErrorCode.NOT_FOUND, UNKNOWN_PERMISSION_MESSAGE);
     }
     this.deps.sessions(this.runId).answerAllowOnce(requestId);
+  }
+
+  canAllowOnce(requestId: string): void {
+    if (!this.isActive()) {
+      throw new IpcError(IpcErrorCode.NOT_FOUND, UNKNOWN_PERMISSION_MESSAGE);
+    }
+    this.deps.sessions(this.runId).canAllowOnce(requestId);
   }
 
   async stop(): Promise<void> {
@@ -597,6 +605,14 @@ class FlowRunPool implements FlowRunService {
       throw new IpcError(IpcErrorCode.NOT_FOUND, UNKNOWN_RUN_MESSAGE);
     }
     run.answerAllowOnce(requestId);
+  }
+
+  canAllowOnce(runId: string, requestId: string): void {
+    const run = this.runs.get(runId);
+    if (run === undefined) {
+      throw new IpcError(IpcErrorCode.NOT_FOUND, UNKNOWN_RUN_MESSAGE);
+    }
+    run.canAllowOnce(requestId);
   }
 
   cwdOf(runId: string): string | null {

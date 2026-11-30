@@ -52,6 +52,7 @@ import {
   PROBE_RUN_ID_PREFIX,
   PROBE_TIMEOUT_MS,
   SESSIONS_DIR,
+  SETTINGS_FILE,
 } from "./constants";
 import { createAttachmentStore } from "./attachmentStore";
 import { createCheckpointRecorder } from "./checkpointRecorder";
@@ -498,6 +499,7 @@ function createAdapter(
         }),
       fingerprintWorkspace: fingerprintAgentsDir,
       homeDir: deps.homeDir,
+      settingsFile: join(deps.args.userData, SETTINGS_FILE),
       protectedPaths: protectedPathsNow,
     }),
     [ProviderId.opencode]: createOpencodeAdapter({

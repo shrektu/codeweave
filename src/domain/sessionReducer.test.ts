@@ -583,3 +583,48 @@ describe("session reducer: prompts", () => {
     expect(afterSecond.nextSeq).toBe(2);
   });
 });
+
+describe("session reducer: plan requests", () => {
+  const switchMode: AgentEvent = {
+    type: "permission_request",
+    requestId: "r-plan",
+    toolCallId: "t-plan",
+    title: "Exit plan mode",
+    kind: "switch_mode",
+    rawInput: { plan: "# Plan\n\n1. Read\n2. Write" },
+    locations: [],
+    options: [
+      { optionId: "exit-plan-default", name: "Yes", kind: "allow_once" },
+    ],
+  };
+
+  it("switch_mode_request_carries_the_plan_text", () => {
+    const state = reduceAll([switchMode]);
+
+    expect(state.permissions[0]?.plan).toBe("# Plan\n\n1. Read\n2. Write");
+  });
+
+  it("plan_text_is_ignored_for_other_request_kinds", () => {
+    const state = reduceAll([{ ...switchMode, kind: "execute" }]);
+
+    expect(state.permissions[0]?.plan).toBeUndefined();
+  });
+
+  it.each([{ plan: "" }, { plan: 3 }, {}])(
+    "switch_mode_without_a_usable_plan_has_no_plan_text_%#",
+    (rawInput) => {
+      const state = reduceAll([{ ...switchMode, rawInput }]);
+
+      expect(state.permissions[0]?.plan).toBeUndefined();
+    },
+  );
+
+  it("expired_switch_mode_request_keeps_the_plan_text", () => {
+    const state = reduceAll([switchMode, { type: "process_exit" }]);
+
+    expect(state.permissions[0]).toMatchObject({
+      state: "expired",
+      plan: "# Plan\n\n1. Read\n2. Write",
+    });
+  });
+});

@@ -65,6 +65,7 @@ function pendingPermissions(input: SessionViewInput): PermissionView[] {
             ...(record.command === undefined
               ? {}
               : { command: record.command }),
+            ...(record.plan === undefined ? {} : { plan: record.plan }),
             seq: record.seq,
             options: visibleOptions(record).map((option) => ({ ...option })),
           },

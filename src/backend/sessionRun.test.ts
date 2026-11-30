@@ -14,6 +14,7 @@ import { settled } from "../../tests/fakes/settle";
 import { createAccountReservations } from "./accountReservations";
 import {
   AgentStartFailure,
+  UnknownPermissionError,
   type AgentAdapter,
   type AgentHandle,
   type AgentStartSpec,
@@ -911,6 +912,8 @@ interface ModeRigOptions {
   readonly cwd?: string;
   readonly allowlist?: readonly RuleLiteral[];
   readonly folderAllowlists?: Readonly<Record<string, readonly RuleLiteral[]>>;
+  readonly failProfiles?: readonly PermissionProfile[];
+  readonly answerError?: Error;
 }
 
 interface ModeRig {
@@ -939,14 +942,48 @@ function permissionEvent(
   };
 }
 
+const PLAN_REQUEST_TEXT = "# Plan\n\n1. Read the code\n2. Write the fix";
+const EXIT_PLAN_DEFAULT = "exit-plan-default";
+const EXIT_PLAN_BYPASS = "exit-plan-bypass";
+const EXIT_PLAN_OPTIONS = [
+  {
+    optionId: EXIT_PLAN_DEFAULT,
+    name: "Yes, manually approve edits",
+    kind: "allow_once",
+  },
+  {
+    optionId: EXIT_PLAN_BYPASS,
+    name: "Yes, and bypass permissions",
+    kind: "allow_once",
+  },
+  { optionId: "exit-plan-auto", name: "Yes, auto-accept", kind: "allow_once" },
+  { optionId: "keep-planning", name: "No, keep planning", kind: "reject_once" },
+];
+
 function switchModeEvent(
+  requestId: string,
+  options: readonly PermissionOption[] = EXIT_PLAN_OPTIONS,
+): Extract<AgentEvent, { type: "permission_request" }> {
+  return {
+    type: "permission_request",
+    requestId,
+    toolCallId: `tool-${requestId}`,
+    title: "Exit plan mode",
+    kind: "switch_mode",
+    rawInput: { plan: PLAN_REQUEST_TEXT },
+    locations: [],
+    options,
+  };
+}
+
+function enterModeEvent(
   requestId: string,
 ): Extract<AgentEvent, { type: "permission_request" }> {
   return {
     type: "permission_request",
     requestId,
     toolCallId: `tool-${requestId}`,
-    title: "Switch to plan mode",
+    title: "EnterPlanMode",
     kind: "switch_mode",
     locations: [],
     options: EXEC_OPTIONS,
@@ -959,6 +996,8 @@ interface ModeHandleHooks {
   readonly answers: [string, string][];
   readonly profileCalls: PermissionProfile[];
   readonly prompted: PromiseWithResolvers<undefined>;
+  readonly failProfiles: readonly PermissionProfile[];
+  readonly answerError?: Error;
 }
 
 function modeHandle(hooks: ModeHandleHooks): AgentHandle {
@@ -978,11 +1017,16 @@ function modeHandle(hooks: ModeHandleHooks): AgentHandle {
       return new Promise<undefined>(() => undefined);
     },
     answerPermission: (requestId, optionId) => {
+      if (hooks.answerError !== undefined) {
+        throw hooks.answerError;
+      }
       hooks.answers.push([requestId, optionId]);
     },
     setProfile: (profile) => {
       hooks.profileCalls.push(profile);
-      return Promise.resolve();
+      return hooks.failProfiles.includes(profile)
+        ? Promise.reject(new Error(`cannot switch to ${profile}`))
+        : Promise.resolve();
     },
     cancel: () => Promise.resolve(),
     stop: () => Promise.resolve({ ok: true }),
@@ -1026,6 +1070,10 @@ async function openModeRig(options: ModeRigOptions = {}): Promise<ModeRig> {
     answers,
     profileCalls,
     prompted,
+    failProfiles: options.failProfiles ?? [],
+    ...(options.answerError === undefined
+      ? {}
+      : { answerError: options.answerError }),
   });
   const adapter: AgentAdapter = {
     start: () => Promise.resolve({ ok: true, handle }),
@@ -1104,6 +1152,93 @@ it("set_profile_rejects_unsupported_mode", async () => {
 
   expect(rig.service.view()?.profile).toBe("ask");
   expect(rig.profileCalls).toEqual([]);
+});
+
+it("approve_plan_rejects_unsupported_target", async () => {
+  const rig = await openModeRig({
+    accounts: [GEMINI_ACCOUNT],
+    profile: PermissionProfile.plan,
+  });
+  await rig.untilTurnStarted();
+  rig.emit(switchModeEvent("req-plan-unsupported"));
+  await settled(() => {
+    expect(rig.service.view()?.permissions).toHaveLength(1);
+  });
+
+  await expect(
+    rig.service.approvePlan(
+      "req-plan-unsupported",
+      PermissionProfile.acceptEdits,
+    ),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+
+  expect(rig.answers).toEqual([]);
+  expect(rig.service.view()?.profile).toBe(PermissionProfile.plan);
+});
+
+it("approve_plan_expired_request_keeps_profile", async () => {
+  const rig = await openModeRig({
+    profile: PermissionProfile.plan,
+    answerError: new UnknownPermissionError("req-plan-expired"),
+  });
+  await rig.untilTurnStarted();
+  rig.emit(switchModeEvent("req-plan-expired"));
+  await settled(() => {
+    expect(rig.service.view()?.permissions).toHaveLength(1);
+  });
+
+  await expect(
+    rig.service.approvePlan("req-plan-expired", PermissionProfile.acceptEdits),
+  ).rejects.toMatchObject({ code: "EXPIRED" });
+
+  expect(rig.service.view()?.profile).toBe(PermissionProfile.plan);
+  expect(rig.profileCalls).toEqual([]);
+});
+
+it("approve_plan_rejects_enter_plan_request", async () => {
+  const rig = await openModeRig({ profile: PermissionProfile.plan });
+  await rig.untilTurnStarted();
+  rig.emit(enterModeEvent("req-enter-plan"));
+  await settled(() => {
+    expect(rig.service.view()?.permissions).toHaveLength(1);
+  });
+
+  await expect(
+    rig.service.approvePlan("req-enter-plan", PermissionProfile.acceptEdits),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+
+  expect(rig.answers).toEqual([]);
+  expect(rig.service.view()?.profile).toBe(PermissionProfile.plan);
+});
+
+it("approve_plan_sends_no_set_mode", async () => {
+  const rig = await openModeRig({ profile: PermissionProfile.plan });
+  await rig.untilTurnStarted();
+  rig.emit(switchModeEvent("req-no-native"));
+  await settled(() => {
+    expect(rig.service.view()?.permissions).toHaveLength(1);
+  });
+
+  await rig.service.approvePlan("req-no-native", PermissionProfile.acceptEdits);
+
+  expect(rig.answers).toEqual([["req-no-native", EXIT_PLAN_DEFAULT]]);
+  expect(rig.profileCalls).toEqual([]);
+  expect(rig.service.view()?.profile).toBe(PermissionProfile.acceptEdits);
+});
+
+it("approve_plan_to_bypass_answers_exit_plan_bypass", async () => {
+  const rig = await openModeRig({ profile: PermissionProfile.plan });
+  await rig.untilTurnStarted();
+  rig.emit(switchModeEvent("req-to-bypass"));
+  await settled(() => {
+    expect(rig.service.view()?.permissions).toHaveLength(1);
+  });
+
+  await rig.service.approvePlan("req-to-bypass", PermissionProfile.bypass);
+
+  expect(rig.answers).toEqual([["req-to-bypass", EXIT_PLAN_BYPASS]]);
+  expect(rig.profileCalls).toEqual([]);
+  expect(rig.service.view()?.profile).toBe(PermissionProfile.bypass);
 });
 
 it("set_profile_keeps_pending_request", async () => {
@@ -1246,7 +1381,7 @@ it("permission_view_hides_native_allow_always", async () => {
     expect(rig.service.view()?.permissions).toHaveLength(1);
   });
 
-  rig.emit(switchModeEvent("req-mode"));
+  rig.emit(enterModeEvent("req-mode"));
   await settled(() => {
     expect(rig.service.view()?.permissions).toHaveLength(2);
   });
@@ -1262,4 +1397,213 @@ it("permission_view_hides_native_allow_always", async () => {
     "reject_once",
   ]);
   expect(rig.answers).toEqual([]);
+});
+
+it("plan_request_view_shows_only_reject_options", async () => {
+  const rig = await openModeRig({ profile: PermissionProfile.plan });
+  await rig.untilTurnStarted();
+  rig.emit(switchModeEvent("req-plan-view"));
+  await settled(() => {
+    expect(rig.service.view()?.permissions).toHaveLength(1);
+  });
+
+  const request = rig.service.view()?.permissions[0];
+
+  expect(request?.options.map((option) => option.kind)).toEqual([
+    "reject_once",
+  ]);
+  expect(request?.options.map((option) => option.optionId)).toEqual([
+    "keep-planning",
+  ]);
+});
+
+it("permission_answer_rejects_hidden_exit_plan_option", async () => {
+  const rig = await openModeRig({ profile: PermissionProfile.plan });
+  await rig.untilTurnStarted();
+  rig.emit(switchModeEvent("req-hidden-plan"));
+  await settled(() => {
+    expect(rig.service.view()?.permissions).toHaveLength(1);
+  });
+
+  expect(() => {
+    rig.service.answerPermission("req-hidden-plan", EXIT_PLAN_BYPASS);
+  }).toThrow("does not offer that option");
+  expect(rig.answers).toEqual([]);
+});
+
+it("permission_answer_rejects_hidden_allow_always", async () => {
+  const rig = await openModeRig({ profile: PermissionProfile.ask });
+  await rig.untilTurnStarted();
+  rig.emit(permissionEvent("req-hidden-always", "make build"));
+  await settled(() => {
+    expect(rig.service.view()?.permissions).toHaveLength(1);
+  });
+
+  expect(() => {
+    rig.service.answerPermission("req-hidden-always", EXEC_ALLOW_ALWAYS);
+  }).toThrow("does not offer that option");
+  expect(rig.answers).toEqual([]);
+});
+
+it("exit_plan_request_waits_for_user_in_plan_ask_accept_edits", async () => {
+  for (const profile of [
+    PermissionProfile.plan,
+    PermissionProfile.ask,
+    PermissionProfile.acceptEdits,
+  ]) {
+    const rig = await openModeRig({ profile });
+    await rig.untilTurnStarted();
+    rig.emit(switchModeEvent(`req-wait-${profile}`));
+    await settled(() => {
+      expect(rig.service.view()?.permissions).toHaveLength(1);
+    });
+
+    expect(rig.answers, profile).toEqual([]);
+  }
+});
+
+it("enter_plan_request_auto_allowed_in_unattended_and_bypass", async () => {
+  for (const profile of [
+    PermissionProfile.unattended,
+    PermissionProfile.bypass,
+  ]) {
+    const rig = await openModeRig({ profile });
+    await rig.untilTurnStarted();
+    rig.emit(enterModeEvent(`req-enter-${profile}`));
+    await settled(() => {
+      expect(rig.answers, profile).toEqual([
+        [`req-enter-${profile}`, EXEC_ALLOW_ONCE],
+      ]);
+    });
+
+    expect(rig.service.view()?.permissions, profile).toEqual([]);
+  }
+});
+
+function promptHandle(
+  spec: AgentStartSpec,
+  events: readonly AgentEvent[],
+  profileCalls: PermissionProfile[],
+): AgentHandle {
+  const listeners = new Set<(event: AgentEvent) => void>();
+  return {
+    accountId: spec.account.id,
+    nativeSessionId: null,
+    resumed: false,
+    runId: spec.runId,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    prompt: () => {
+      for (const event of events) {
+        listeners.forEach((listener) => {
+          listener(event);
+        });
+      }
+      return Promise.resolve();
+    },
+    answerPermission: () => undefined,
+    setProfile: (profile) => {
+      profileCalls.push(profile);
+      return Promise.resolve();
+    },
+    cancel: () => Promise.resolve(),
+    stop: () => Promise.resolve({ ok: true }),
+  };
+}
+
+interface LaunchGateRig {
+  readonly service: SessionService;
+  readonly cwd: string;
+  readonly specs: AgentStartSpec[];
+  readonly profileCallsOf: (
+    accountId: string,
+  ) => readonly PermissionProfile[] | undefined;
+  readonly untilRelaunchStarted: () => Promise<undefined>;
+  readonly releaseRelaunch: () => void;
+}
+
+async function openLaunchGateRig(): Promise<LaunchGateRig> {
+  const userData = await mkdtemp(join(tmpdir(), "codeweave-launch-user-"));
+  const cwd = await mkdtemp(join(tmpdir(), "codeweave-launch-cwd-"));
+  tempDirs.push(userData, cwd);
+  const store = createJsonStore(userData);
+  await store.writeAccounts([ACCOUNT, ACCOUNT_B]);
+  const specs: AgentStartSpec[] = [];
+  const profileCalls = new Map<string, PermissionProfile[]>();
+  const gate = Promise.withResolvers<undefined>();
+  const relaunchStarted = Promise.withResolvers<undefined>();
+  const adapter: AgentAdapter = {
+    start: async (spec) => {
+      specs.push(spec);
+      const calls = profileCalls.get(spec.account.id) ?? [];
+      profileCalls.set(spec.account.id, calls);
+      if (spec.account.id === ACCOUNT_B.id) {
+        relaunchStarted.resolve(undefined);
+        await gate.promise;
+      }
+      const events = spec.account.id === ACCOUNT.id ? [RATE_LIMITED] : [];
+      return { ok: true, handle: promptHandle(spec, events, calls) };
+    },
+  };
+  const service = serviceOn(
+    store,
+    adapter,
+    (dir) => Promise.resolve({ isRepo: false, cwd: dir }),
+    fakeAttachmentStore(),
+  );
+  services.push(service);
+  return {
+    service,
+    cwd,
+    specs,
+    profileCallsOf: (accountId) => profileCalls.get(accountId),
+    untilRelaunchStarted: () => relaunchStarted.promise,
+    releaseRelaunch: () => {
+      gate.resolve(undefined);
+    },
+  };
+}
+
+it("launching_handle_gets_profile_switched_during_start", async () => {
+  const rig = await openLaunchGateRig();
+  await rig.service.start({
+    cwd: rig.cwd,
+    profile: PermissionProfile.bypass,
+  });
+
+  await rig.service.prompt("go");
+  await rig.untilRelaunchStarted();
+  await rig.service.setProfile(PermissionProfile.ask);
+  rig.releaseRelaunch();
+  await settled(() => {
+    expect(rig.profileCallsOf(ACCOUNT_B.id)).toEqual([PermissionProfile.ask]);
+  });
+
+  expect(rig.specs.map((spec) => spec.profile)).toEqual([
+    PermissionProfile.bypass,
+    PermissionProfile.bypass,
+  ]);
+  expect(rig.service.view()?.profile).toBe(PermissionProfile.ask);
+});
+
+it("set_profile_rolls_back_when_native_mode_fails", async () => {
+  const rig = await openModeRig({
+    profile: PermissionProfile.ask,
+    failProfiles: [PermissionProfile.acceptEdits],
+  });
+  await rig.untilTurnStarted();
+
+  await expect(
+    rig.service.setProfile(PermissionProfile.acceptEdits),
+  ).rejects.toThrow("cannot switch to accept-edits");
+
+  expect(rig.service.view()?.profile).toBe(PermissionProfile.ask);
+  expect(rig.profileCalls).toEqual([
+    PermissionProfile.acceptEdits,
+    PermissionProfile.ask,
+  ]);
 });

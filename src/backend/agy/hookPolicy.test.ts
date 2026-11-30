@@ -4,6 +4,8 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { AllowRule } from "../../domain/permissionAllowlist";
+import { REASON_RM_OUTSIDE } from "../../domain/permissionRules";
 import { PermissionProfile } from "../../domain/types";
 
 import { decideAgyTool, type AgyHookDecision } from "./hookPolicy";
@@ -58,12 +60,18 @@ function command(line: string): AgyHookPayload {
 function decide(
   payload: AgyHookPayload,
   profile: PermissionProfile,
+  rules: readonly AllowRule[] = [],
 ): AgyHookDecision {
-  return decideAgyTool(payload, profile, {
-    worktreeRoots: [WORKTREE],
-    homeDir: "/home/u",
-    protectedPaths: [],
-  });
+  return decideAgyTool(
+    payload,
+    profile,
+    {
+      worktreeRoots: [WORKTREE],
+      homeDir: "/home/u",
+      protectedPaths: [],
+    },
+    rules,
+  );
 }
 
 function isDeny(decision: AgyHookDecision): boolean {
@@ -449,7 +457,7 @@ describe.skipIf(process.platform === "win32")(
           join(link, ".agents", "hooks.json"),
         ]) {
           expect(
-            decideAgyTool(payload(path), PermissionProfile.unattended, ctx),
+            decideAgyTool(payload(path), PermissionProfile.unattended, ctx, []),
             path,
           ).toEqual({
             decision: "deny",
@@ -461,6 +469,7 @@ describe.skipIf(process.platform === "win32")(
             payload(join(real, "src", ".agents", "a.txt")),
             PermissionProfile.unattended,
             ctx,
+            [],
           ),
         ).toEqual(ALLOW);
       } finally {
@@ -546,4 +555,59 @@ describe("decideAgyTool agy workspace config evasion", () => {
       });
     },
   );
+});
+
+describe("decideAgyTool allowlist", () => {
+  const AGENTS_REASON = "agy workspace config (.agents) is protected";
+  const RM_RULES: readonly AllowRule[] = [
+    { kind: "command", prefix: "rm -rf" },
+  ];
+  const EDIT_RULES: readonly AllowRule[] = [{ kind: "tool", name: "edit" }];
+
+  it.each([PermissionProfile.unattended, PermissionProfile.acceptEdits])(
+    "allowlisted_command_is_allowed_under_%s",
+    (profile) => {
+      expect(decide(command("rm -rf /etc"), profile, RM_RULES)).toEqual(ALLOW);
+    },
+  );
+
+  it("allowlisted_edit_tool_is_allowed", () => {
+    expect(
+      decide(
+        call("write_file", { Path: `${WORKTREE}/../elsewhere.txt` }),
+        PermissionProfile.unattended,
+        EDIT_RULES,
+      ),
+    ).toEqual(ALLOW);
+  });
+
+  it("allowlisted_command_is_ignored_in_plan", () => {
+    expect(
+      isDeny(decide(command("rm -rf /etc"), PermissionProfile.plan, RM_RULES)),
+    ).toBe(true);
+  });
+
+  it("agents_dir_deny_wins_over_allowlist", () => {
+    expect(
+      decide(
+        call("write_file", { Path: `${WORKTREE}/.agents/x.md` }),
+        PermissionProfile.acceptEdits,
+        EDIT_RULES,
+      ),
+    ).toEqual({ decision: "deny", reason: AGENTS_REASON });
+  });
+
+  it("subagent_deny_wins_over_allowlist", () => {
+    expect(
+      decide(call("invoke_subagent"), PermissionProfile.unattended, [
+        { kind: "tool", name: "invoke_subagent" },
+      ]),
+    ).toEqual({ decision: "deny", reason: SUBAGENT_DENIED });
+  });
+
+  it("empty_rules_keep_the_normal_policy", () => {
+    expect(
+      decide(command("rm -rf /etc"), PermissionProfile.unattended, []),
+    ).toEqual({ decision: "deny", reason: REASON_RM_OUTSIDE });
+  });
 });

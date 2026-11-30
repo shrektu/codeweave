@@ -165,12 +165,13 @@ describe("visible permission options", () => {
     { optionId: "deny", name: "Deny", kind: "reject_once" },
   ] as const;
 
-  function recordOf(kind: string): PermissionRecord {
+  function recordOf(kind: string, plan?: string): PermissionRecord {
     return createPermissionRecord({
       requestId: "r1",
       toolCallId: "t1",
       title: "Run tests",
       kind,
+      ...(plan === undefined ? {} : { plan }),
       seq: 0,
       options: FULL_OPTIONS,
     });
@@ -185,10 +186,18 @@ describe("visible permission options", () => {
     }
   });
 
-  it("keeps_allow_always_for_switch_mode", () => {
+  it("keeps_allow_always_for_switch_mode_without_a_plan", () => {
     expect(
       visibleOptions(recordOf("switch_mode")).map((option) => option.kind),
     ).toEqual(["allow_once", "allow_always", "reject_once"]);
+  });
+
+  it("shows_only_reject_options_for_a_switch_mode_with_a_plan", () => {
+    expect(
+      visibleOptions(recordOf("switch_mode", "# Plan")).map(
+        (option) => option.kind,
+      ),
+    ).toEqual(["reject_once"]);
   });
 
   it("keeps_all_options_on_the_record", () => {

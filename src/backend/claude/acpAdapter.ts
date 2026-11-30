@@ -50,6 +50,7 @@ import {
   DEFAULT_TOOL_KIND,
   MODE_BYPASS,
   MODE_DEFAULT,
+  MODE_PLAN,
   MODEL_CONFIG_ID,
   PROCESS_EXITED_MESSAGE,
   STDERR_TAIL_CHARS,
@@ -179,6 +180,17 @@ function toPermissionOption(
   return { optionId: option.optionId, name: option.name, kind: option.kind };
 }
 
+function acpModeOf(profile: PermissionProfile): string {
+  switch (profile) {
+    case PermissionProfile.bypass:
+      return MODE_BYPASS;
+    case PermissionProfile.plan:
+      return MODE_PLAN;
+    default:
+      return MODE_DEFAULT;
+  }
+}
+
 interface OpenedSession {
   readonly sessionId: string;
   readonly resumed: boolean;
@@ -291,7 +303,7 @@ class ClaudeAcpSession implements AgentHandle {
   async setProfile(profile: PermissionProfile): Promise<void> {
     await this.peer.setSessionMode({
       sessionId: this.sessionId,
-      modeId: profile === PermissionProfile.bypass ? MODE_BYPASS : MODE_DEFAULT,
+      modeId: acpModeOf(profile),
     });
   }
 
@@ -341,9 +353,7 @@ class ClaudeAcpSession implements AgentHandle {
     this.resumed = opened.resumed;
     this.selectedModel = modelValueOf(opened.configOptions);
     this.announcedModel = modelOf(opened.configOptions);
-    if (spec.profile === PermissionProfile.bypass) {
-      await this.setProfile(spec.profile);
-    }
+    await this.setProfile(spec.profile);
   }
 
   private async openSession(

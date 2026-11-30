@@ -171,6 +171,11 @@ export const ParamsSchemas = {
     sessionId: NonEmptyString,
     profile: z.enum(PermissionProfile),
   }),
+  "session/approvePlan": z.strictObject({
+    sessionId: NonEmptyString,
+    requestId: NonEmptyString,
+    profile: z.enum(PermissionProfile),
+  }),
   "attachments/stage": z.strictObject({
     name: z.string().min(1).max(255),
     mimeType: z.enum(ImageMimeType),
@@ -370,6 +375,7 @@ export const RequestSchema = z.discriminatedUnion("method", [
   requestSchema("session/prompt"),
   requestSchema("session/compact"),
   requestSchema("session/setProfile"),
+  requestSchema("session/approvePlan"),
   requestSchema("attachments/stage"),
   requestSchema("attachments/get"),
   requestSchema("files/complete"),
@@ -429,6 +435,7 @@ const resultSchemaDefinitions = {
   "session/prompt": z.strictObject({ accepted: z.literal(true) }),
   "session/compact": z.strictObject({ accepted: z.literal(true) }),
   "session/setProfile": SessionViewSchema,
+  "session/approvePlan": SessionViewSchema,
   "attachments/stage": AttachmentViewSchema,
   "attachments/get": z.strictObject({
     mimeType: z.enum(ImageMimeType),

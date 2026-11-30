@@ -3,9 +3,11 @@ import { resolve } from "node:path";
 import type { PermissionProfile } from "../../domain/types";
 
 import {
+  AGY_FOLDER_ENV,
   AGY_HOME_ENV,
   AGY_PROFILE_ENV,
   AGY_PROTECTED_ENV,
+  AGY_SETTINGS_FILE_ENV,
   AGY_SNAPSHOT_DIR_ENV,
   AGY_WORKTREE_ENV,
   AgyFlag,
@@ -31,6 +33,8 @@ export interface AgyLaunchInput {
   readonly homeDir: string;
   readonly protectedPaths: readonly string[];
   readonly snapshotDir: string;
+  readonly settingsFile: string;
+  readonly folder: string;
 }
 
 export interface AgyUsageLaunchInput {
@@ -75,6 +79,8 @@ export function buildAgyLaunch(input: AgyLaunchInput): AgyLaunch {
       [AGY_HOME_ENV]: input.homeDir,
       [AGY_PROTECTED_ENV]: JSON.stringify(input.protectedPaths),
       [AGY_SNAPSHOT_DIR_ENV]: input.snapshotDir,
+      [AGY_SETTINGS_FILE_ENV]: input.settingsFile,
+      [AGY_FOLDER_ENV]: input.folder,
     },
   };
 }

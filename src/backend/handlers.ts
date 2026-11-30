@@ -74,6 +74,20 @@ function requireMain(sessions: SessionPool, sessionId: string): SessionService {
   return service;
 }
 
+interface PermissionTarget {
+  readonly cwd: string | null;
+  canAllowOnce(requestId: string): void;
+  answerAllowOnce(requestId: string): void;
+}
+
+function currentView(service: SessionService): SessionView {
+  const view = service.view();
+  if (view === null) {
+    throw new IpcError(IpcErrorCode.NOT_FOUND, SESSION_NOT_FOUND_MESSAGE);
+  }
+  return view;
+}
+
 function publishAccounts(accounts: AccountsService): void {
   accounts.publish().catch((error: unknown) => {
     console.error("failed to publish accounts", error);
@@ -163,17 +177,34 @@ export function createHandlers({
     terminals.retarget(cwd).catch((error: unknown) => {
       console.error("terminal retarget failed", error);
     });
-  const permissionFolder = (
+  const permissionTarget = (
     sessionId: string | undefined,
     runId: string | undefined,
-  ): string | null => {
+  ): PermissionTarget => {
     if (runId !== undefined) {
-      return flowRuns.cwdOf(runId);
+      return {
+        cwd: flowRuns.cwdOf(runId),
+        canAllowOnce: (requestId) => {
+          flowRuns.canAllowOnce(runId, requestId);
+        },
+        answerAllowOnce: (requestId) => {
+          flowRuns.answerAllowOnce(runId, requestId);
+        },
+      };
     }
     if (sessionId === undefined) {
       throw new IpcError(IpcErrorCode.VALIDATION, PERMISSION_TARGET_MESSAGE);
     }
-    return requireMain(sessions, sessionId).cwd();
+    const service = requireMain(sessions, sessionId);
+    return {
+      cwd: service.cwd(),
+      canAllowOnce: (requestId) => {
+        service.canAllowOnce(requestId);
+      },
+      answerAllowOnce: (requestId) => {
+        service.answerAllowOnce(requestId);
+      },
+    };
   };
   const resumeSession = async (sessionId: string): Promise<SessionView> => {
     const stored = await history.get(sessionId);
@@ -265,11 +296,12 @@ export function createHandlers({
     "session/setProfile": async ({ sessionId, profile }) => {
       const service = requireMain(sessions, sessionId);
       await service.setProfile(profile);
-      const view = service.view();
-      if (view === null) {
-        throw new IpcError(IpcErrorCode.NOT_FOUND, SESSION_NOT_FOUND_MESSAGE);
-      }
-      return view;
+      return currentView(service);
+    },
+    "session/approvePlan": async ({ sessionId, requestId, profile }) => {
+      const service = requireMain(sessions, sessionId);
+      await service.approvePlan(requestId, profile);
+      return currentView(service);
     },
     "attachments/stage": (params) => attachments.stage(params),
     "attachments/get": ({ sessionId, id }) => attachments.read(sessionId, id),
@@ -309,14 +341,11 @@ export function createHandlers({
       sessionId,
       runId,
     }) => {
-      const folder =
-        scope === AllowScope.folder ? permissionFolder(sessionId, runId) : null;
+      const target = permissionTarget(sessionId, runId);
+      target.canAllowOnce(requestId);
+      const folder = scope === AllowScope.folder ? target.cwd : null;
       await settings.addAllowRule(rule, scope, folder);
-      if (runId !== undefined) {
-        flowRuns.answerAllowOnce(runId, requestId);
-      } else if (sessionId !== undefined) {
-        requireMain(sessions, sessionId).answerAllowOnce(requestId);
-      }
+      target.answerAllowOnce(requestId);
       return { ok: true };
     },
     "accounts/list": () => accounts.list(),

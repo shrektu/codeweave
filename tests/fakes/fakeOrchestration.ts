@@ -129,6 +129,10 @@ export class FakeRuns implements FlowRunService {
     return undefined;
   }
 
+  canAllowOnce(): void {
+    return undefined;
+  }
+
   cwdOf(): string | null {
     return null;
   }

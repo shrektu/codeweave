@@ -13,6 +13,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AGY_FOLDER_ENV, AGY_SETTINGS_FILE_ENV } from "./constants";
 import { runHook, type HookRunDeps } from "./hookRun";
 
 const drive = vi.hoisted(() => ({ alias: "", real: "" }));
@@ -58,6 +59,7 @@ async function lines(
   await runHook({
     readInput,
     env,
+    readText: (path) => readFile(path, "utf8"),
     write: (line) => {
       written.push(line);
     },
@@ -185,6 +187,22 @@ function runWith(input: string, env: HookRunDeps["env"]): Promise<string[]> {
   return lines(() => Promise.resolve(input), env);
 }
 
+const ALLOW_OUTSIDE_RM = "rm -rf /work/elsewhere";
+const ALLOW_RM_RULES = [{ kind: "command", prefix: "rm -rf" }];
+
+function allowCommandPayload(line: string): string {
+  return JSON.stringify({
+    toolCall: { name: "run_command", args: { CommandLine: line } },
+    workspacePaths: [WORKTREE],
+  });
+}
+
+async function settingsFileWith(content: string): Promise<string> {
+  const file = join(root, "settings.json");
+  await writeFile(file, content);
+  return file;
+}
+
 function useHookDirs(): void {
   beforeEach(async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), "agy-hook-root-")));
@@ -213,6 +231,7 @@ describe("agy hook before-snapshots", () => {
     await runHook({
       readInput: () => Promise.resolve(toolPayload("edit_file", path)),
       env: envFor("accept-edits"),
+      readText: (file) => readFile(file, "utf8"),
       write: () => {
         listedAtWrite.push(readdirSync(snapDir));
       },
@@ -389,4 +408,96 @@ describe("agy hook decisions with the snapshot env", () => {
       expect(withSnapshot).toEqual(without);
     },
   );
+});
+
+describe("agy hook allowlist settings", () => {
+  useHookDirs();
+
+  it("allowlisted_command_is_allowed_under_unattended", async () => {
+    const file = await settingsFileWith(
+      JSON.stringify({ permissionAllowlist: ALLOW_RM_RULES }),
+    );
+
+    const written = await runWith(allowCommandPayload(ALLOW_OUTSIDE_RM), {
+      ...envFor("unattended"),
+      [AGY_SETTINGS_FILE_ENV]: file,
+    });
+
+    expect(written).toEqual([ALLOW_LINE]);
+  });
+
+  it("allowlisted_command_is_ignored_in_plan", async () => {
+    const file = await settingsFileWith(
+      JSON.stringify({ permissionAllowlist: ALLOW_RM_RULES }),
+    );
+
+    const written = await runWith(allowCommandPayload(ALLOW_OUTSIDE_RM), {
+      ...envFor("plan"),
+      [AGY_SETTINGS_FILE_ENV]: file,
+    });
+
+    expect(JSON.parse(written[0] ?? "")).toMatchObject({ decision: "deny" });
+  });
+
+  it("missing_settings_file_uses_normal_policy", async () => {
+    const written = await runWith(allowCommandPayload(ALLOW_OUTSIDE_RM), {
+      ...envFor("unattended"),
+      [AGY_SETTINGS_FILE_ENV]: join(root, "absent.json"),
+    });
+
+    expect(JSON.parse(written[0] ?? "")).toMatchObject({ decision: "deny" });
+  });
+
+  it("malformed_settings_file_uses_normal_policy", async () => {
+    const file = await settingsFileWith("{not json");
+
+    const written = await runWith(allowCommandPayload(ALLOW_OUTSIDE_RM), {
+      ...envFor("unattended"),
+      [AGY_SETTINGS_FILE_ENV]: file,
+    });
+
+    expect(JSON.parse(written[0] ?? "")).toMatchObject({ decision: "deny" });
+  });
+});
+
+describe("agy hook allowlist folders and shape", () => {
+  useHookDirs();
+
+  it("folder_rules_apply_only_when_the_folder_env_matches", async () => {
+    const file = await settingsFileWith(
+      JSON.stringify({ folderAllowlists: { [root]: ALLOW_RM_RULES } }),
+    );
+    const payload = allowCommandPayload(ALLOW_OUTSIDE_RM);
+
+    const matching = await runWith(payload, {
+      ...envFor("unattended"),
+      [AGY_SETTINGS_FILE_ENV]: file,
+      [AGY_FOLDER_ENV]: root,
+    });
+    const other = await runWith(payload, {
+      ...envFor("unattended"),
+      [AGY_SETTINGS_FILE_ENV]: file,
+      [AGY_FOLDER_ENV]: "/work/other",
+    });
+
+    expect(matching).toEqual([ALLOW_LINE]);
+    expect(JSON.parse(other[0] ?? "")).toMatchObject({ decision: "deny" });
+  });
+
+  it("unknown_settings_keys_do_not_disable_the_allowlist", async () => {
+    const file = await settingsFileWith(
+      JSON.stringify({
+        version: 1,
+        permissionAllowlist: ALLOW_RM_RULES,
+        unrelated: true,
+      }),
+    );
+
+    const written = await runWith(allowCommandPayload(ALLOW_OUTSIDE_RM), {
+      ...envFor("unattended"),
+      [AGY_SETTINGS_FILE_ENV]: file,
+    });
+
+    expect(written).toEqual([ALLOW_LINE]);
+  });
 });

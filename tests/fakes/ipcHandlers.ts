@@ -15,6 +15,7 @@ export function fakeHandlers(
     "session/prompt": unavailable,
     "session/compact": unavailable,
     "session/setProfile": unavailable,
+    "session/approvePlan": unavailable,
     "attachments/stage": unavailable,
     "attachments/get": unavailable,
     "files/complete": unavailable,

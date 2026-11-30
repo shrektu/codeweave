@@ -221,6 +221,7 @@ export const PermissionViewSchema = z.strictObject({
   toolCallId: z.string(),
   title: z.string(),
   command: z.string().optional(),
+  plan: z.string().optional(),
   seq: z.number().int(),
   options: z
     .array(

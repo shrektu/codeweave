@@ -99,7 +99,9 @@ export interface SessionService {
   stop(): Promise<void>;
   answerPermission(requestId: string, optionId: string): void;
   answerAllowOnce(requestId: string): void;
+  canAllowOnce(requestId: string): void;
   setProfile(profile: PermissionProfile): Promise<void>;
+  approvePlan(requestId: string, profile: PermissionProfile): Promise<void>;
   cwd(): string | null;
   isInUse(accountId: string): boolean;
   ownRuntimeOf(accountId: string): AccountRuntime | null;
@@ -489,7 +491,13 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     answerAllowOnce: (requestId) => {
       requireRun().answerAllowOnce(requestId);
     },
+    canAllowOnce: (requestId) => {
+      requireRun().canAllowOnce(requestId);
+    },
     setProfile: (profile) => requireRun().setProfile(profile),
+    approvePlan: async (requestId, profile) => {
+      await requireRun().approvePlan(requestId, profile);
+    },
     cwd: () => run?.cwd() ?? null,
     isInUse: (accountId) =>
       reserved.has(accountId) ||

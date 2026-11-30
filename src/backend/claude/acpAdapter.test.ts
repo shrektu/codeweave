@@ -240,3 +240,60 @@ describe("acp adapter usage cost", () => {
     expect(totals.costs).toEqual({ USD: 0.13 });
   });
 });
+
+describe("acp adapter plan mode", () => {
+  it("plan_profile_starts_in_acp_plan_mode", async () => {
+    const rig = await createRig();
+
+    await startHandle(rig, PermissionProfile.plan);
+
+    expect(agentOf(rig).modeCalls).toEqual(["plan"]);
+  });
+
+  it("switching_to_plan_mid_session_sets_acp_plan_mode", async () => {
+    const rig = await createRig();
+    const { handle } = await startHandle(rig, PermissionProfile.ask);
+
+    await handle.setProfile(PermissionProfile.plan);
+
+    expect(agentOf(rig).modeCalls).toEqual(["default", "plan"]);
+  });
+
+  it("switching_from_plan_to_ask_sets_default_mode", async () => {
+    const rig = await createRig();
+    const { handle } = await startHandle(rig, PermissionProfile.plan);
+
+    await handle.setProfile(PermissionProfile.ask);
+
+    expect(agentOf(rig).modeCalls).toEqual(["plan", "default"]);
+  });
+
+  it("bypass_profile_sets_bypass_mode", async () => {
+    const rig = await createRig();
+
+    await startHandle(rig, PermissionProfile.bypass);
+
+    expect(agentOf(rig).modeCalls).toEqual(["bypassPermissions"]);
+  });
+
+  it("ask_profile_starts_in_default_mode", async () => {
+    const rig = await createRig();
+
+    await startHandle(rig, PermissionProfile.ask);
+
+    expect(agentOf(rig).modeCalls).toEqual(["default"]);
+  });
+
+  it("resumed_session_reasserts_profile_mode", async () => {
+    const rig = await createRig();
+    rig.container.config.resume = true;
+
+    const result = await rig.start(PermissionProfile.ask, "run-2", undefined, {
+      nativeSessionId: NATIVE_ID,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(agentOf(rig).resumeCalls).toHaveLength(1);
+    expect(agentOf(rig).modeCalls).toEqual(["default"]);
+  });
+});
