@@ -24,6 +24,7 @@ export function fakeHandlers(
     "session/resume": unavailable,
     "session/rewindPreview": unavailable,
     "session/rewind": unavailable,
+    "session/revertEdits": unavailable,
     "history/list": unavailable,
     "history/get": unavailable,
     "history/archive": unavailable,

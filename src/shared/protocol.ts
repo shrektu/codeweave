@@ -209,6 +209,18 @@ export const ParamsSchemas = {
     mode: z.enum(RewindMode),
     overwrite: z.array(NonEmptyString),
   }),
+  "session/revertEdits": z.strictObject({
+    sessionId: z.uuid(),
+    path: NonEmptyString,
+    target: z.discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("file") }),
+      z.strictObject({
+        kind: z.literal("hunk"),
+        editKey: NonEmptyString,
+        hunkIndex: z.int().nonnegative(),
+      }),
+    ]),
+  }),
   "history/list": EmptyParamsSchema,
   "history/get": z.strictObject({ sessionId: z.uuid() }),
   "history/archive": z.strictObject({
@@ -391,6 +403,7 @@ export const RequestSchema = z.discriminatedUnion("method", [
   requestSchema("session/resume"),
   requestSchema("session/rewindPreview"),
   requestSchema("session/rewind"),
+  requestSchema("session/revertEdits"),
   requestSchema("history/list"),
   requestSchema("history/get"),
   requestSchema("history/archive"),
@@ -456,6 +469,7 @@ const resultSchemaDefinitions = {
   "session/resume": SessionViewSchema,
   "session/rewindPreview": RestorePlanViewSchema,
   "session/rewind": RewindResultViewSchema,
+  "session/revertEdits": SessionEditsViewSchema,
   "history/list": z.strictObject({
     entries: z.array(SessionHistoryEntrySchema),
   }),

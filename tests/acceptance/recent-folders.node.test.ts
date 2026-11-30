@@ -108,6 +108,10 @@ async function rig(): Promise<{
       observeRun: () => undefined,
       forget: () => undefined,
       views: () => [],
+      markReverted: () => undefined,
+      clearReverted: () => undefined,
+      setPositionedDiff: () => undefined,
+      isWholeReverted: () => false,
     },
   });
   return { handlers, userData, broadcast };

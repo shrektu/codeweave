@@ -20,6 +20,8 @@ it("lists_edited_files_and_expands_diff", () => {
             toolCallId: "tc-1",
             runId: null,
             agent: "orchestrator",
+            editKey: "main\u0000tc-1\u00000",
+            revertedHunks: [],
             diff: {
               path: "/repo/src/a.ts",
               change: FileChange.modified,
@@ -30,6 +32,8 @@ it("lists_edited_files_and_expands_diff", () => {
             toolCallId: "tc-2",
             runId: "run-1",
             agent: "reviewer",
+            editKey: "run-1\u0000tc-2\u00000",
+            revertedHunks: [],
             diff: {
               path: "/repo/src/a.ts",
               change: FileChange.modified,
@@ -81,6 +85,8 @@ it("panel_shows_not_reported_label_and_empty_state", () => {
                 toolCallId: "tc-1",
                 runId: null,
                 agent: "session",
+                editKey: "main\u0000tc-1\u00000",
+                revertedHunks: [],
                 diff: {
                   path: "/repo/only.ts",
                   change: FileChange.modified,

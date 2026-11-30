@@ -16,7 +16,7 @@ import {
   RestoreAction,
   RestoreSkipReason,
 } from "../domain/checkpoints";
-import { DiffOmission, FileChange } from "../domain/events";
+import { DiffOmission, FileChange, type FileDiff } from "../domain/events";
 import { IpcError, IpcErrorCode } from "../shared/protocol";
 import type {
   FileDiffView,
@@ -25,6 +25,7 @@ import type {
 } from "../shared/views";
 
 import { replaceFileAtomically } from "./atomicFile";
+import type { PositionedEdit } from "./editedFiles";
 import {
   planRestore,
   reverseApply,
@@ -46,6 +47,8 @@ import {
   type SnapshotStamp,
   type StampedSnapshot,
 } from "./fileSnapshot";
+import { exactBeforeOf } from "./exactBefore";
+import { computeFileDiff } from "./fileDiff";
 import { isInside } from "./flows";
 import { KeyedMutex } from "./keyedMutex";
 import { realLocation } from "./permissionScope";
@@ -65,16 +68,23 @@ const CheckpointIndexSchema = z.strictObject({
 });
 type CheckpointIndex = z.infer<typeof CheckpointIndexSchema>;
 
+export type PositionedDiffListener = (
+  sessionId: string,
+  editKey: string,
+  diff: FileDiffView,
+) => void;
+
 export interface CheckpointStoreDeps {
   readonly dir: string;
   readonly maxSessionBytes: number;
   readonly protectedPaths: () => Promise<readonly string[]>;
+  readonly onPositionedDiff?: PositionedDiffListener;
 }
 
 export interface CheckpointEdit {
   readonly editKey: string;
   readonly promptSeq: number;
-  readonly diff: FileDiffView;
+  readonly diff: FileDiff;
   readonly after: Promise<StampedSnapshot>;
   readonly lateReadOf?: string;
 }
@@ -82,6 +92,8 @@ export interface CheckpointEdit {
 export interface CheckpointStore {
   record(sessionId: string, edit: CheckpointEdit): Promise<void>;
   entries(sessionId: string): Promise<readonly CheckpointEntry[]>;
+  positionedEntries(sessionId: string): Promise<readonly PositionedEdit[]>;
+  readBlob(sessionId: string, ref: BlobRef): Promise<string | null>;
   plan(sessionId: string, promptSeq: number): Promise<RestorePlanView>;
   restore(
     sessionId: string,
@@ -128,6 +140,32 @@ function patchMismatchRef(): BlobRef {
 interface CorrectedRefs {
   readonly before: BlobRef;
   readonly after: BlobRef;
+  readonly beforeExact: boolean;
+}
+
+interface ReversedText {
+  readonly text: string | null;
+  readonly exact: boolean;
+}
+
+function entryDiffOf(entry: CheckpointEntry): FileDiff | null {
+  if (entry.patch === undefined) {
+    return null;
+  }
+  return {
+    path: entry.path,
+    change: entry.change ?? FileChange.modified,
+    patch: entry.patch,
+  };
+}
+
+function reverseKnown(diff: FileDiff, text: string): ReversedText {
+  const exact = exactBeforeOf(diff, text);
+  if (exact !== null) {
+    return { text: exact, exact: true };
+  }
+  const plain = "patch" in diff ? reverseApply(diff.patch, text) : null;
+  return { text: plain, exact: false };
 }
 
 function isEvictedEntry(entry: CheckpointEntry): boolean {
@@ -210,33 +248,49 @@ async function correctedChain(
 ): Promise<ReadonlyMap<number, CorrectedRefs>> {
   const corrected = new Map<number, CorrectedRefs>();
   let text = afterText;
-  let newerPatch = "patch" in edit.diff ? edit.diff.patch : undefined;
+  let newer: FileDiff | null = "patch" in edit.diff ? edit.diff : null;
+  let chainExact = true;
   for (const entry of chain) {
-    const next =
-      newerPatch === undefined ? null : reverseApply(newerPatch, text);
-    if (next === null) {
+    if (newer === null) {
       break;
     }
-    text = next;
-    let before: BlobRef | null;
+    const next = reverseKnown(newer, text);
+    if (next.text === null) {
+      break;
+    }
+    text = next.text;
+    chainExact = chainExact && next.exact;
+    let before: BlobRef;
+    let beforeExact: boolean;
     if (keepsMissingBefore(entry)) {
       before = { kind: "missing" };
+      beforeExact = false;
     } else {
-      const beforeText =
-        entry.patch === undefined ? null : reverseApply(entry.patch, text);
-      before =
-        beforeText === null ? null : await storeText(sessionDir, beforeText);
-    }
-    if (before === null) {
-      break;
+      const own = entryDiffOf(entry);
+      const reversed = own === null ? null : reverseKnown(own, text);
+      if (reversed?.text == null) {
+        break;
+      }
+      before = await storeText(sessionDir, reversed.text);
+      chainExact = chainExact && reversed.exact;
+      beforeExact = entry.beforeExact && chainExact;
     }
     corrected.set(entry.order, {
       before,
       after: await storeText(sessionDir, text),
+      beforeExact,
     });
-    newerPatch = entry.patch;
+    if (keepsMissingBefore(entry)) {
+      break;
+    }
+    newer = entryDiffOf(entry);
   }
   return corrected;
+}
+
+interface LateReadCorrection {
+  readonly entries: readonly CheckpointEntry[];
+  readonly changed: readonly string[];
 }
 
 async function correctLateReads(
@@ -245,13 +299,13 @@ async function correctLateReads(
   edit: CheckpointEdit,
   after: BlobRef,
   lateReadOf: string | undefined,
-): Promise<readonly CheckpointEntry[]> {
+): Promise<LateReadCorrection> {
   if (after.kind !== "stored" || lateReadOf === undefined) {
-    return entries;
+    return { entries, changed: [] };
   }
   const chain = linkedEntries(entries, edit.diff.path, lateReadOf);
   if (chain.length === 0) {
-    return entries;
+    return { entries, changed: [] };
   }
   const afterText = await readBlobText(sessionDir, after.hash);
   const corrected = await correctedChain(sessionDir, chain, edit, afterText);
@@ -260,20 +314,29 @@ async function correctLateReads(
       .filter((entry) => !corrected.has(entry.order))
       .map((entry) => entry.order),
   );
-  return entries.map((entry) => {
+  const changed: string[] = [];
+  const next = entries.map((entry) => {
     if (uncorrected.has(entry.order)) {
       return {
         ...entry,
         before: patchMismatchRef(),
         after: patchMismatchRef(),
+        beforeExact: false,
       };
     }
     const fixed = corrected.get(entry.order);
     if (fixed === undefined) {
       return entry;
     }
-    return { ...entry, before: fixed.before, after: fixed.after };
+    changed.push(entry.editKey);
+    return {
+      ...entry,
+      before: fixed.before,
+      after: fixed.after,
+      beforeExact: fixed.beforeExact,
+    };
   });
+  return { entries: next, changed };
 }
 
 async function fileExists(file: string): Promise<boolean> {
@@ -466,6 +529,69 @@ async function readBlobText(sessionDir: string, hash: string): Promise<string> {
   return readFile(join(sessionDir, CHECKPOINT_BLOBS_DIR, hash), "utf8");
 }
 
+async function snapshotOfRef(
+  sessionDir: string,
+  ref: BlobRef,
+): Promise<FileSnapshot | null> {
+  if (ref.kind === "missing") {
+    return { kind: SnapshotKind.missing };
+  }
+  if (ref.kind !== "stored") {
+    return null;
+  }
+  try {
+    return {
+      kind: SnapshotKind.text,
+      text: await readBlobText(sessionDir, ref.hash),
+    };
+  } catch (error) {
+    console.error(`the checkpoint blob ${ref.hash} could not be read`, error);
+    return null;
+  }
+}
+
+async function positionedDiffOf(
+  sessionDir: string,
+  entry: CheckpointEntry,
+): Promise<FileDiffView | null> {
+  if (!entry.beforeExact) {
+    return null;
+  }
+  const before = await snapshotOfRef(sessionDir, entry.before);
+  const after = await snapshotOfRef(sessionDir, entry.after);
+  if (before === null || after === null) {
+    return null;
+  }
+  const diff = computeFileDiff(entry.path, before, after);
+  return diff !== null && "patch" in diff ? diff : null;
+}
+
+async function notifyPositioned(
+  sessionDir: string,
+  sessionId: string,
+  editKey: string,
+  listener: PositionedDiffListener | undefined,
+): Promise<void> {
+  if (listener === undefined) {
+    return;
+  }
+  const entry = (await readIndex(sessionDir)).entries.find(
+    (item) => item.editKey === editKey,
+  );
+  if (entry === undefined) {
+    return;
+  }
+  const diff = await positionedDiffOf(sessionDir, entry);
+  if (diff === null) {
+    return;
+  }
+  try {
+    listener(sessionId, editKey, diff);
+  } catch (error) {
+    console.error("the positioned diff could not be published", error);
+  }
+}
+
 type SettledSnapshot =
   | { readonly ok: true; readonly snapshot: StampedSnapshot }
   | { readonly ok: false; readonly error: unknown };
@@ -483,10 +609,10 @@ async function recordStep(
   edit: CheckpointEdit,
   settledAfter: Promise<SettledSnapshot>,
   maxSessionBytes: number,
-): Promise<void> {
+): Promise<readonly string[]> {
   const index = await readIndex(sessionDir);
   if (index.entries.some((entry) => entry.editKey === edit.editKey)) {
-    return;
+    return [];
   }
   const settled = await settledAfter;
   if (!settled.ok) {
@@ -494,7 +620,7 @@ async function recordStep(
       "a file checkpoint snapshot could not be read",
       settled.error,
     );
-    return;
+    return [];
   }
   const afterSnapshot = settled.snapshot;
   const after = await storeSnapshot(sessionDir, afterSnapshot.snapshot);
@@ -506,19 +632,25 @@ async function recordStep(
       after,
       afterSnapshot.stamp,
     );
-  const entries = await correctLateReads(
+  const correction = await correctLateReads(
     sessionDir,
     index.entries,
     edit,
     after,
     lateReadOf,
   );
-  const before = await computeBefore(
-    sessionDir,
-    edit,
-    afterSnapshot.snapshot,
-    entries,
-  );
+  const entries = correction.entries;
+  const afterText =
+    afterSnapshot.snapshot.kind === SnapshotKind.text
+      ? afterSnapshot.snapshot.text
+      : EMPTY_TEXT;
+  const exact =
+    "patch" in edit.diff ? exactBeforeOf(edit.diff, afterText) : null;
+  const beforeExact = exact !== null;
+  const before =
+    exact === null
+      ? await computeBefore(sessionDir, edit, afterSnapshot.snapshot, entries)
+      : await storeText(sessionDir, exact);
   const patch = "patch" in edit.diff ? edit.diff.patch : undefined;
   const entry: CheckpointEntry = {
     editKey: edit.editKey,
@@ -527,6 +659,7 @@ async function recordStep(
     before,
     after,
     order: index.nextOrder,
+    beforeExact,
     change: edit.diff.change,
     ...(patch === undefined ? {} : { patch }),
     ...(lateReadOf === undefined ? {} : { lateReadOf }),
@@ -542,6 +675,7 @@ async function recordStep(
     entries: evicted,
   });
   await collectGarbage(sessionDir, evicted);
+  return correction.changed;
 }
 
 function candidatePaths(
@@ -759,15 +893,54 @@ export function createCheckpointStore(
   return {
     record: (sessionId, edit) => {
       const settled = settleAfter(edit.after);
-      return run(sessionId, (sessionDir) =>
-        recordStep(sessionDir, edit, settled, deps.maxSessionBytes),
-      );
+      return run(sessionId, async (sessionDir) => {
+        const corrected = await recordStep(
+          sessionDir,
+          edit,
+          settled,
+          deps.maxSessionBytes,
+        );
+        for (const editKey of [...corrected, edit.editKey]) {
+          await notifyPositioned(
+            sessionDir,
+            sessionId,
+            editKey,
+            deps.onPositionedDiff,
+          );
+        }
+      });
     },
     entries: (sessionId) =>
       run(
         sessionId,
         async (sessionDir) => (await readIndex(sessionDir)).entries,
       ),
+    positionedEntries: (sessionId) =>
+      run(sessionId, async (sessionDir) => {
+        const positioned: PositionedEdit[] = [];
+        for (const entry of (await readIndex(sessionDir)).entries) {
+          const diff = await positionedDiffOf(sessionDir, entry);
+          if (diff !== null) {
+            positioned.push({ editKey: entry.editKey, diff });
+          }
+        }
+        return positioned;
+      }),
+    readBlob: (sessionId, ref) =>
+      run(sessionId, async (sessionDir) => {
+        if (ref.kind !== "stored") {
+          return null;
+        }
+        try {
+          return await readBlobText(sessionDir, ref.hash);
+        } catch (error) {
+          console.error(
+            `the checkpoint blob ${ref.hash} could not be read`,
+            error,
+          );
+          return null;
+        }
+      }),
     plan: (sessionId, promptSeq) =>
       run(sessionId, (sessionDir) =>
         planStep(sessionDir, sessionId, promptSeq, deps.protectedPaths),

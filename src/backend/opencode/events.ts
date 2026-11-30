@@ -233,7 +233,14 @@ function editDiffsOf(
   if (diff === undefined || diff === "" || filepath === undefined) {
     return [];
   }
-  return [strippedDiffOf(resolve(cwd, filepath), FileChange.modified, diff)];
+  const fileDiff = strippedDiffOf(
+    resolve(cwd, filepath),
+    FileChange.modified,
+    diff,
+  );
+  return [
+    "patch" in fileDiff ? { ...fileDiff, oldSideVerified: true } : fileDiff,
+  ];
 }
 
 function permissionRequest(

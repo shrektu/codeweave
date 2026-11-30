@@ -30,6 +30,7 @@ export const CheckpointEntrySchema = z.strictObject({
   order: z.int(),
   change: z.enum(FileChange).optional(),
   patch: z.string().optional(),
+  beforeExact: z.boolean().default(false),
   lateReadOf: z.string().optional(),
   afterStamp: SnapshotStampSchema.optional(),
 });

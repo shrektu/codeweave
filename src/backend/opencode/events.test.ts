@@ -553,6 +553,7 @@ describe("edit permission metadata", () => {
           path: resolve(CWD, "a.ts"),
           change: "modified",
           patch: STRIPPED_EDIT_DIFF,
+          oldSideVerified: true,
         },
       ]),
     ]);

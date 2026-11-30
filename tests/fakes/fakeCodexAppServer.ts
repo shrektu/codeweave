@@ -202,6 +202,7 @@ export function fileChangeItem(
   paths: readonly string[],
   status: string,
   diffs: readonly string[] = [],
+  kind = "update",
 ): Json {
   return {
     type: "fileChange",
@@ -209,7 +210,7 @@ export function fileChangeItem(
     status,
     changes: paths.map((path, index) => ({
       path,
-      kind: { type: "update", move_path: null },
+      kind: { type: kind, move_path: null },
       diff: diffs[index] ?? "",
     })),
   };

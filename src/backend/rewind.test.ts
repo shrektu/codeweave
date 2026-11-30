@@ -89,6 +89,7 @@ function fakeSession(overrides: Partial<SessionService> = {}): SessionService {
     start: () => Promise.resolve(view()),
     prompt: () => Promise.resolve(),
     compact: () => Promise.resolve(),
+    queuePromptNote: () => undefined,
     stop: () => Promise.resolve(),
     answerPermission: () => undefined,
     answerAllowOnce: () => undefined,
@@ -122,6 +123,7 @@ interface HarnessOptions {
   readonly stored?: StoredSession | null;
   readonly truncated?: StoredSession | null;
   readonly restoreError?: Error;
+  readonly report?: RestoreReportView;
 }
 
 interface Harness {
@@ -134,12 +136,13 @@ interface Harness {
   readonly truncate: Mock;
   readonly closeMain: Mock;
   readonly resume: Mock;
+  readonly clearReverted: Mock;
 }
 
 function harness(options: HarnessOptions = {}): Harness {
   const restore = vi.fn((): Promise<RestoreReportView> =>
     options.restoreError === undefined
-      ? Promise.resolve(EMPTY_REPORT)
+      ? Promise.resolve(options.report ?? EMPTY_REPORT)
       : Promise.reject(options.restoreError),
   );
   const plan = vi.fn((): Promise<RestorePlanView> =>
@@ -159,10 +162,12 @@ function harness(options: HarnessOptions = {}): Harness {
   );
   const closeMain = vi.fn((): Promise<void> => Promise.resolve());
   const resume = vi.fn((): Promise<SessionView> => Promise.resolve(view()));
+  const clearReverted = vi.fn();
   const deps: RewindServiceDeps = {
     sessions: { main: () => options.live ?? null, closeMain },
     history: { get, flush, truncate },
     checkpoints: { plan, restore, fold },
+    editedFiles: { clearReverted },
     hasOpenFlowRuns: () => options.openFlowRuns ?? false,
     resume,
   };
@@ -176,6 +181,7 @@ function harness(options: HarnessOptions = {}): Harness {
     truncate,
     closeMain,
     resume,
+    clearReverted,
   };
 }
 
@@ -244,6 +250,38 @@ it("files mode does not close the session", async () => {
   expect(runtime.truncate).not.toHaveBeenCalled();
   expect(runtime.fold).not.toHaveBeenCalled();
   expect(runtime.resume).not.toHaveBeenCalled();
+});
+
+it("rewind clears the revert marks of restored paths", async () => {
+  const runtime = harness({
+    live: fakeSession({ view: () => view(), isLive: () => true }),
+    report: {
+      restored: ["/repo/a.txt"],
+      deleted: ["/repo/b.txt"],
+      skipped: [],
+    },
+  });
+
+  await runtime.service.rewind(params(RewindMode.files));
+
+  expect(runtime.clearReverted).toHaveBeenCalledWith(SESSION_ID, {
+    paths: ["/repo/a.txt", "/repo/b.txt"],
+    promptSeq: FIRST_PROMPT.seq,
+  });
+});
+
+it("rewind_keeps_marks_of_earlier_prompt_reverts", async () => {
+  const runtime = harness({
+    live: fakeSession({ view: () => view(), isLive: () => true }),
+    report: { restored: ["/repo/a.txt"], deleted: [], skipped: [] },
+  });
+
+  await runtime.service.rewind(params(RewindMode.files, SECOND_PROMPT.seq));
+
+  expect(runtime.clearReverted).toHaveBeenCalledWith(SESSION_ID, {
+    paths: ["/repo/a.txt"],
+    promptSeq: SECOND_PROMPT.seq,
+  });
 });
 
 it("conversation mode on a history-only session returns no session", async () => {

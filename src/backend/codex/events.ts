@@ -303,7 +303,11 @@ function fileChangeDiff(change: FileChangeEntry): FileDiff | null {
       kind: SnapshotKind.missing,
     });
   }
-  return strippedDiffOf(path, FileChange.modified, change.diff);
+  const movePath = change.kind?.move_path;
+  const moved =
+    movePath !== undefined && movePath !== null && movePath !== change.path;
+  const diff = strippedDiffOf(path, FileChange.modified, change.diff);
+  return "patch" in diff && !moved ? { ...diff, oldSideVerified: true } : diff;
 }
 
 function fileChangeDiffs(

@@ -295,7 +295,12 @@ it("codex_file_change_approval_carries_proposed_diff", async () => {
   const pending = await pendingPermission(rig);
 
   expect(pending.proposedDiffs).toEqual([
-    { path: file, change: "modified", patch: STRIPPED_PATCH },
+    {
+      path: file,
+      change: "modified",
+      patch: STRIPPED_PATCH,
+      oldSideVerified: true,
+    },
   ]);
 
   await answerPending(rig, pending.requestId, "decline");
@@ -354,7 +359,12 @@ it("opencode_v1_edit_permission_carries_proposed_diff", async () => {
   const pending = await pendingPermission(rig);
 
   expect(pending.proposedDiffs).toEqual([
-    { path: join(rig.cwd, "a.ts"), change: "modified", patch: STRIPPED_PATCH },
+    {
+      path: join(rig.cwd, "a.ts"),
+      change: "modified",
+      patch: STRIPPED_PATCH,
+      oldSideVerified: true,
+    },
   ]);
 
   await answerPending(rig, pending.requestId, "once");

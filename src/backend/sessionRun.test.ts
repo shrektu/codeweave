@@ -687,6 +687,23 @@ it("resume_package_survives_failed_first_prompt", async () => {
   expect(rig.prompts[ACCOUNT.id]).toEqual([`PACKAGE${PREAMBLE_GAP}second`]);
 });
 
+it("prompt_notes_survive_a_failed_prompt", async () => {
+  const rig = await openToolRig({ promptFailures: 1 });
+  await rig.service.start({ cwd: rig.cwd });
+  rig.service.queuePromptNote("NOTE");
+
+  await rig.service.prompt("first");
+  await untilIdle(rig.service);
+  await rig.service.prompt("second");
+  await untilIdle(rig.service);
+
+  expect(rig.attempts).toEqual([
+    `NOTE${PREAMBLE_GAP}first`,
+    `NOTE${PREAMBLE_GAP}second`,
+  ]);
+  expect(rig.prompts[ACCOUNT.id]).toEqual([`NOTE${PREAMBLE_GAP}second`]);
+});
+
 const CLAIMED_ATTACHMENT = {
   id: "a".repeat(64),
   name: "photo.png",

@@ -22,6 +22,7 @@ export type FileDiff =
       readonly path: string;
       readonly change: FileChange;
       readonly patch: string;
+      readonly oldSideVerified?: true | undefined;
     }
   | {
       readonly path: string;

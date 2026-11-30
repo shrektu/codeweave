@@ -1,4 +1,5 @@
 import { PROVIDER_IMAGE_INPUT } from "../domain/attachments";
+import type { FileDiff } from "../domain/events";
 import { suggestedRule, type AllowRule } from "../domain/permissionAllowlist";
 import {
   SWITCH_MODE_KIND,
@@ -9,6 +10,7 @@ import type { RotationPhase } from "../domain/rotation";
 import type { SessionState, ToolCallEntry } from "../domain/sessionReducer";
 import type { Account, PermissionProfile, ProviderId } from "../domain/types";
 import type {
+  FileDiffView,
   FlowRef,
   LimitView,
   PermissionView,
@@ -51,13 +53,24 @@ function activeAccountOf(phase: RotationPhase): string | null {
   }
 }
 
+function toFileDiffView(diff: FileDiff): FileDiffView {
+  return "patch" in diff
+    ? {
+        path: diff.path,
+        change: diff.change,
+        patch: diff.patch,
+        ...(diff.oldSideVerified === true
+          ? { oldSideVerified: true as const }
+          : {}),
+      }
+    : { path: diff.path, change: diff.change, omitted: diff.omitted };
+}
+
 function toToolCallView(tool: ToolCallEntry): ToolCallView {
   const { diffs, ...rest } = tool;
   return {
     ...rest,
-    ...(diffs === undefined
-      ? {}
-      : { diffs: diffs.map((diff) => ({ ...diff })) }),
+    ...(diffs === undefined ? {} : { diffs: diffs.map(toFileDiffView) }),
   };
 }
 

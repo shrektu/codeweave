@@ -128,6 +128,10 @@ async function handlersFor(
       observeRun: () => undefined,
       forget: () => undefined,
       views: () => [],
+      markReverted: () => undefined,
+      clearReverted: () => undefined,
+      setPositionedDiff: () => undefined,
+      isWholeReverted: () => false,
     },
   });
 }

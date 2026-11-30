@@ -1,6 +1,12 @@
 import { resolve } from "node:path";
 
-import type { PromptView, SessionView, ToolCallView } from "../shared/views";
+import type { FileDiff } from "../domain/events";
+import type {
+  FileDiffView,
+  PromptView,
+  SessionView,
+  ToolCallView,
+} from "../shared/views";
 
 import type { CheckpointStore } from "./checkpointStore";
 import { editKey } from "./editedFiles";
@@ -43,6 +49,20 @@ function runScope(runId: string): string {
 
 function pendingReadKey(sessionId: string, path: string): string {
   return `${sessionId}${SCOPE_SEPARATOR}${path}`;
+}
+
+function checkpointDiffOf(diff: FileDiffView, path: string): FileDiff {
+  if (!("patch" in diff)) {
+    return { path, change: diff.change, omitted: diff.omitted };
+  }
+  return {
+    path,
+    change: diff.change,
+    patch: diff.patch,
+    ...(diff.oldSideVerified === true
+      ? { oldSideVerified: true as const }
+      : {}),
+  };
 }
 
 function latestPromptSeq(prompts: readonly PromptView[]): number {
@@ -199,7 +219,7 @@ class Recorder implements CheckpointRecorder {
           .record(input.sessionId, {
             editKey: key,
             promptSeq,
-            diff: { ...diff, path },
+            diff: checkpointDiffOf(diff, path),
             after: read,
             ...(previousKey === undefined ? {} : { lateReadOf: previousKey }),
           })
