@@ -1,6 +1,12 @@
 import type { WorktreeState } from "../domain/types";
+import { AllowScope } from "../domain/permissionAllowlist";
 import { SWITCH_LOG_SNAPSHOT_LIMIT } from "../shared/constants";
-import { IpcError, IpcErrorCode, type ParamsMap } from "../shared/protocol";
+import {
+  IpcError,
+  IpcErrorCode,
+  PERMISSION_TARGET_MESSAGE,
+  type ParamsMap,
+} from "../shared/protocol";
 import type { SessionView } from "../shared/views";
 
 import { createAccountsService, type AccountsService } from "./accountsService";
@@ -157,6 +163,18 @@ export function createHandlers({
     terminals.retarget(cwd).catch((error: unknown) => {
       console.error("terminal retarget failed", error);
     });
+  const permissionFolder = (
+    sessionId: string | undefined,
+    runId: string | undefined,
+  ): string | null => {
+    if (runId !== undefined) {
+      return flowRuns.cwdOf(runId);
+    }
+    if (sessionId === undefined) {
+      throw new IpcError(IpcErrorCode.VALIDATION, PERMISSION_TARGET_MESSAGE);
+    }
+    return requireMain(sessions, sessionId).cwd();
+  };
   const resumeSession = async (sessionId: string): Promise<SessionView> => {
     const stored = await history.get(sessionId);
     if (stored === null) {
@@ -244,6 +262,15 @@ export function createHandlers({
       await requireMain(sessions, sessionId).compact();
       return { accepted: true };
     },
+    "session/setProfile": async ({ sessionId, profile }) => {
+      const service = requireMain(sessions, sessionId);
+      await service.setProfile(profile);
+      const view = service.view();
+      if (view === null) {
+        throw new IpcError(IpcErrorCode.NOT_FOUND, SESSION_NOT_FOUND_MESSAGE);
+      }
+      return view;
+    },
     "attachments/stage": (params) => attachments.stage(params),
     "attachments/get": ({ sessionId, id }) => attachments.read(sessionId, id),
     "files/complete": async ({ cwd, query }) => ({
@@ -272,6 +299,23 @@ export function createHandlers({
         flowRuns.answerPermission(runId, requestId, optionId);
       } else if (sessionId !== undefined) {
         requireMain(sessions, sessionId).answerPermission(requestId, optionId);
+      }
+      return { ok: true };
+    },
+    "permission/allowAlways": async ({
+      requestId,
+      rule,
+      scope,
+      sessionId,
+      runId,
+    }) => {
+      const folder =
+        scope === AllowScope.folder ? permissionFolder(sessionId, runId) : null;
+      await settings.addAllowRule(rule, scope, folder);
+      if (runId !== undefined) {
+        flowRuns.answerAllowOnce(runId, requestId);
+      } else if (sessionId !== undefined) {
+        requireMain(sessions, sessionId).answerAllowOnce(requestId);
       }
       return { ok: true };
     },

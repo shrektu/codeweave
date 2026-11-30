@@ -1,4 +1,5 @@
 import { PROVIDER_IMAGE_INPUT } from "../domain/attachments";
+import { visibleOptions } from "../domain/permissionRecords";
 import type { RotationPhase } from "../domain/rotation";
 import type { SessionState, ToolCallEntry } from "../domain/sessionReducer";
 import type { Account, PermissionProfile, ProviderId } from "../domain/types";
@@ -65,7 +66,7 @@ function pendingPermissions(input: SessionViewInput): PermissionView[] {
               ? {}
               : { command: record.command }),
             seq: record.seq,
-            options: record.options.map((option) => ({ ...option })),
+            options: visibleOptions(record).map((option) => ({ ...option })),
           },
         ]
       : [],

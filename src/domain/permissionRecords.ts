@@ -1,9 +1,13 @@
 import type { PermissionOption } from "./events";
 
+export const SWITCH_MODE_KIND = "switch_mode";
+const ALWAYS_OPTION_KIND = "allow_always";
+
 export interface PermissionBase {
   readonly requestId: string;
   readonly toolCallId: string;
   readonly title: string;
+  readonly kind: string;
   readonly command?: string;
   readonly seq: number;
   readonly options: readonly PermissionOption[];
@@ -78,6 +82,15 @@ export function settle(
   return expireAll([record])[0] ?? record;
 }
 
+export function visibleOptions(
+  record: PermissionRecord,
+): readonly PermissionOption[] {
+  if (record.kind === SWITCH_MODE_KIND) {
+    return record.options;
+  }
+  return record.options.filter((option) => option.kind !== ALWAYS_OPTION_KIND);
+}
+
 export function expireAll(
   records: readonly PermissionRecord[],
 ): readonly PermissionRecord[] {
@@ -88,6 +101,7 @@ export function expireAll(
           requestId: record.requestId,
           toolCallId: record.toolCallId,
           title: record.title,
+          kind: record.kind,
           ...(record.command === undefined ? {} : { command: record.command }),
           seq: record.seq,
           options: record.options,

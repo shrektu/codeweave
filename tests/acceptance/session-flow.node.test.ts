@@ -151,11 +151,6 @@ it("ask_permission_snapshot_and_exact_option_answer", async () => {
       seq: 1,
       options: [
         { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
-        {
-          optionId: "allow-always",
-          name: "Always allow",
-          kind: "allow_always",
-        },
         { optionId: "reject-once", name: "Reject", kind: "reject_once" },
       ],
     },

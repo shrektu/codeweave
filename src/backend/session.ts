@@ -9,6 +9,7 @@ import {
 import type { SecretEntry } from "../domain/secretMask";
 import type { SessionState } from "../domain/sessionReducer";
 import {
+  PermissionProfile,
   ProviderId,
   type Account,
   type EpochMillis,
@@ -97,6 +98,9 @@ export interface SessionService {
   compact(): Promise<void>;
   stop(): Promise<void>;
   answerPermission(requestId: string, optionId: string): void;
+  answerAllowOnce(requestId: string): void;
+  setProfile(profile: PermissionProfile): Promise<void>;
+  cwd(): string | null;
   isInUse(accountId: string): boolean;
   ownRuntimeOf(accountId: string): AccountRuntime | null;
   onRuntimeChanged(listener: () => void): () => void;
@@ -482,6 +486,11 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     answerPermission: (requestId, optionId) => {
       requireRun().answerPermission(requestId, optionId);
     },
+    answerAllowOnce: (requestId) => {
+      requireRun().answerAllowOnce(requestId);
+    },
+    setProfile: (profile) => requireRun().setProfile(profile),
+    cwd: () => run?.cwd() ?? null,
     isInUse: (accountId) =>
       reserved.has(accountId) ||
       (opening?.isInUse(accountId) ?? false) ||

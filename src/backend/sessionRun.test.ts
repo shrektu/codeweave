@@ -1,11 +1,11 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeAttachmentStore } from "../../tests/fakes/fakeAttachmentStore";
 
 import { afterEach, expect, it, vi } from "vitest";
 
-import type { AgentEvent } from "../domain/events";
+import type { AgentEvent, PermissionOption } from "../domain/events";
 import { INITIAL_SESSION_STATE } from "../domain/sessionReducer";
 import { PermissionProfile, ProviderId, type Account } from "../domain/types";
 
@@ -880,4 +880,386 @@ it("compaction_hand_off_replaces_stale_resume_context", async () => {
     1,
   );
   expect(handoff?.endsWith("next")).toBe(true);
+});
+
+const EXEC_ALLOW_ONCE = "exec-allow-once";
+const EXEC_ALLOW_ALWAYS = "exec-allow-always";
+const EXEC_REJECT_ONCE = "exec-reject-once";
+const EXEC_OPTIONS = [
+  { optionId: EXEC_ALLOW_ONCE, name: "Allow once", kind: "allow_once" },
+  { optionId: EXEC_ALLOW_ALWAYS, name: "Always allow", kind: "allow_always" },
+  { optionId: EXEC_REJECT_ONCE, name: "Reject", kind: "reject_once" },
+];
+const REJECT_ONLY_OPTIONS = [
+  { optionId: "only-reject", name: "Reject", kind: "reject_once" },
+];
+const GEMINI_ACCOUNT: Account = {
+  id: "acc-gemini",
+  provider: ProviderId.gemini,
+  label: "Gemini",
+  configDir: "/cfg/gemini",
+  order: 0,
+};
+
+type RuleLiteral =
+  | { readonly kind: "command"; readonly prefix: string }
+  | { readonly kind: "tool"; readonly name: string };
+
+interface ModeRigOptions {
+  readonly profile?: PermissionProfile;
+  readonly accounts?: readonly Account[];
+  readonly cwd?: string;
+  readonly allowlist?: readonly RuleLiteral[];
+  readonly folderAllowlists?: Readonly<Record<string, readonly RuleLiteral[]>>;
+}
+
+interface ModeRig {
+  readonly service: SessionService;
+  readonly cwd: string;
+  readonly profileCalls: PermissionProfile[];
+  readonly answers: [string, string][];
+  readonly emit: (event: AgentEvent) => void;
+  readonly untilTurnStarted: () => Promise<undefined>;
+}
+
+function permissionEvent(
+  requestId: string,
+  command: string,
+  options: readonly PermissionOption[] = EXEC_OPTIONS,
+): Extract<AgentEvent, { type: "permission_request" }> {
+  return {
+    type: "permission_request",
+    requestId,
+    toolCallId: `tool-${requestId}`,
+    title: "Run command",
+    kind: "execute",
+    locations: [],
+    rawInput: { command },
+    options,
+  };
+}
+
+function switchModeEvent(
+  requestId: string,
+): Extract<AgentEvent, { type: "permission_request" }> {
+  return {
+    type: "permission_request",
+    requestId,
+    toolCallId: `tool-${requestId}`,
+    title: "Switch to plan mode",
+    kind: "switch_mode",
+    locations: [],
+    options: EXEC_OPTIONS,
+  };
+}
+
+interface ModeHandleHooks {
+  readonly accountId: string;
+  readonly listeners: Set<(event: AgentEvent) => void>;
+  readonly answers: [string, string][];
+  readonly profileCalls: PermissionProfile[];
+  readonly prompted: PromiseWithResolvers<undefined>;
+}
+
+function modeHandle(hooks: ModeHandleHooks): AgentHandle {
+  return {
+    accountId: hooks.accountId,
+    nativeSessionId: null,
+    resumed: false,
+    runId: "run-1",
+    subscribe: (listener) => {
+      hooks.listeners.add(listener);
+      return () => {
+        hooks.listeners.delete(listener);
+      };
+    },
+    prompt: () => {
+      hooks.prompted.resolve(undefined);
+      return new Promise<undefined>(() => undefined);
+    },
+    answerPermission: (requestId, optionId) => {
+      hooks.answers.push([requestId, optionId]);
+    },
+    setProfile: (profile) => {
+      hooks.profileCalls.push(profile);
+      return Promise.resolve();
+    },
+    cancel: () => Promise.resolve(),
+    stop: () => Promise.resolve({ ok: true }),
+  };
+}
+
+async function seedAllowlists(
+  store: ReturnType<typeof createJsonStore>,
+  options: ModeRigOptions,
+): Promise<void> {
+  await store.writeSettings({
+    ...(await store.readSettings()),
+    permissionAllowlist: (options.allowlist ?? []).map((rule) => ({
+      ...rule,
+    })),
+    folderAllowlists: Object.fromEntries(
+      Object.entries(options.folderAllowlists ?? {}).map(([folder, rules]) => [
+        folder,
+        rules.map((rule) => ({ ...rule })),
+      ]),
+    ),
+  });
+}
+
+async function openModeRig(options: ModeRigOptions = {}): Promise<ModeRig> {
+  const userData = await mkdtemp(join(tmpdir(), "codeweave-modes-user-"));
+  const cwd =
+    options.cwd ?? (await mkdtemp(join(tmpdir(), "codeweave-modes-cwd-")));
+  tempDirs.push(userData);
+  const store = createJsonStore(userData);
+  const accounts = options.accounts ?? [ACCOUNT];
+  await store.writeAccounts(accounts);
+  await seedAllowlists(store, options);
+  const listeners = new Set<(event: AgentEvent) => void>();
+  const answers: [string, string][] = [];
+  const profileCalls: PermissionProfile[] = [];
+  const prompted = Promise.withResolvers<undefined>();
+  const handle = modeHandle({
+    accountId: accounts[0]?.id ?? ACCOUNT.id,
+    listeners,
+    answers,
+    profileCalls,
+    prompted,
+  });
+  const adapter: AgentAdapter = {
+    start: () => Promise.resolve({ ok: true, handle }),
+  };
+  const service = serviceOn(
+    store,
+    adapter,
+    (dir) => Promise.resolve({ isRepo: false, cwd: dir }),
+    fakeAttachmentStore(),
+  );
+  services.push(service);
+  await service.start({
+    cwd,
+    profile: options.profile ?? PermissionProfile.ask,
+    ...(accounts[0] === undefined ? {} : { provider: accounts[0].provider }),
+  });
+  void service.prompt("go");
+  return {
+    service,
+    cwd,
+    profileCalls,
+    answers,
+    emit: (event) => {
+      listeners.forEach((listener) => {
+        listener(event);
+      });
+    },
+    untilTurnStarted: () => prompted.promise,
+  };
+}
+
+it("set_profile_switches_live_session", async () => {
+  const rig = await openModeRig({ profile: PermissionProfile.ask });
+  await rig.untilTurnStarted();
+
+  await rig.service.setProfile(PermissionProfile.acceptEdits);
+
+  expect(rig.service.view()?.profile).toBe("accept-edits");
+  expect(rig.profileCalls).toEqual([PermissionProfile.acceptEdits]);
+});
+
+it("rotation_uses_switched_profile", async () => {
+  const rig = await openToolRig({ events: { [ACCOUNT.id]: [RATE_LIMITED] } });
+  await rig.service.start({ cwd: rig.cwd, profile: PermissionProfile.ask });
+
+  await rig.service.setProfile(PermissionProfile.unattended);
+  await rig.service.prompt("go");
+  await settled(() => {
+    expect(rig.specs.map((spec) => spec.account.id)).toEqual([
+      ACCOUNT.id,
+      ACCOUNT_B.id,
+    ]);
+  });
+
+  expect(rig.specs.map((spec) => spec.profile)).toEqual([
+    PermissionProfile.ask,
+    PermissionProfile.unattended,
+  ]);
+});
+
+it("set_profile_rejects_unsupported_mode", async () => {
+  const rig = await openModeRig({
+    accounts: [GEMINI_ACCOUNT],
+    profile: PermissionProfile.ask,
+  });
+  await rig.untilTurnStarted();
+
+  for (const profile of [
+    PermissionProfile.ask,
+    PermissionProfile.acceptEdits,
+  ]) {
+    await expect(rig.service.setProfile(profile)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+  }
+
+  expect(rig.service.view()?.profile).toBe("ask");
+  expect(rig.profileCalls).toEqual([]);
+});
+
+it("set_profile_keeps_pending_request", async () => {
+  const rig = await openModeRig({ profile: PermissionProfile.ask });
+  await rig.untilTurnStarted();
+  rig.emit(permissionEvent("req-pending", "make build"));
+  await settled(() => {
+    expect(rig.service.view()?.permissions).toHaveLength(1);
+  });
+
+  await rig.service.setProfile(PermissionProfile.unattended);
+
+  expect(rig.service.view()?.permissions).toHaveLength(1);
+  expect(rig.answers).toEqual([]);
+});
+
+it("allowlisted_command_auto_allowed_in_ask", async () => {
+  const rig = await openModeRig({
+    profile: PermissionProfile.ask,
+    allowlist: [{ kind: "command", prefix: "npm test" }],
+  });
+  await rig.untilTurnStarted();
+
+  rig.emit(permissionEvent("req-listed", "npm test --watch"));
+  await settled(() => {
+    expect(rig.answers).toHaveLength(1);
+  });
+
+  expect(rig.answers).toEqual([["req-listed", EXEC_ALLOW_ONCE]]);
+});
+
+it("non_listed_command_stays_pending_in_ask", async () => {
+  const rig = await openModeRig({
+    profile: PermissionProfile.ask,
+    allowlist: [{ kind: "command", prefix: "npm test" }],
+  });
+  await rig.untilTurnStarted();
+
+  rig.emit(permissionEvent("req-unlisted", "npm publish"));
+  await settled(() => {
+    expect(rig.service.view()?.permissions).toHaveLength(1);
+  });
+
+  expect(rig.answers).toEqual([]);
+});
+
+it("allowlist_overrides_engine_deny", async () => {
+  const outside = await mkdtemp(join(tmpdir(), "codeweave-modes-out-"));
+  tempDirs.push(outside);
+  for (const profile of [
+    PermissionProfile.unattended,
+    PermissionProfile.acceptEdits,
+  ]) {
+    const rig = await openModeRig({
+      profile,
+      allowlist: [{ kind: "command", prefix: "rm -rf" }],
+    });
+    await rig.untilTurnStarted();
+
+    rig.emit(permissionEvent(`req-outside-${profile}`, `rm -rf ${outside}`));
+    await settled(() => {
+      expect(rig.answers, profile).toHaveLength(1);
+    });
+
+    expect(rig.answers, profile).toEqual([
+      [`req-outside-${profile}`, EXEC_ALLOW_ONCE],
+    ]);
+  }
+});
+
+it("plan_ignores_allowlist", async () => {
+  const rig = await openModeRig({
+    profile: PermissionProfile.plan,
+    allowlist: [{ kind: "command", prefix: "npm test" }],
+  });
+  await rig.untilTurnStarted();
+
+  rig.emit(permissionEvent("req-plan", "npm test"));
+  await settled(() => {
+    expect(rig.answers.length).toBeGreaterThan(0);
+  });
+
+  expect(rig.answers).toEqual([["req-plan", EXEC_REJECT_ONCE]]);
+});
+
+it("folder_rules_match_realpath", async () => {
+  const real = await realpath(
+    await mkdtemp(join(tmpdir(), "codeweave-modes-real-")),
+  );
+  tempDirs.push(real);
+  const alias = `${real}-alias`;
+  await symlink(real, alias, "dir");
+  tempDirs.push(alias);
+  const rig = await openModeRig({
+    profile: PermissionProfile.ask,
+    cwd: alias,
+    folderAllowlists: { [real]: [{ kind: "command", prefix: "npm test" }] },
+  });
+  await rig.untilTurnStarted();
+
+  rig.emit(permissionEvent("req-folder", "npm test"));
+  await settled(() => {
+    expect(rig.answers).toHaveLength(1);
+  });
+
+  expect(rig.answers).toEqual([["req-folder", EXEC_ALLOW_ONCE]]);
+});
+
+it("answer_allow_once_picks_the_allow_option", async () => {
+  const rig = await openModeRig({ profile: PermissionProfile.ask });
+  await rig.untilTurnStarted();
+  rig.emit(permissionEvent("req-manual", "make build"));
+  await settled(() => {
+    expect(rig.service.view()?.permissions).toHaveLength(1);
+  });
+
+  rig.service.answerAllowOnce("req-manual");
+
+  expect(rig.answers).toEqual([["req-manual", EXEC_ALLOW_ONCE]]);
+});
+
+it("answer_allow_once_without_option_conflicts", async () => {
+  const rig = await openModeRig({ profile: PermissionProfile.ask });
+  await rig.untilTurnStarted();
+  rig.emit(permissionEvent("req-no-allow", "make build", REJECT_ONLY_OPTIONS));
+  await settled(() => {
+    expect(rig.service.view()?.permissions).toHaveLength(1);
+  });
+
+  expect(() => {
+    rig.service.answerAllowOnce("req-no-allow");
+  }).toThrow("allow-once");
+});
+
+it("permission_view_hides_native_allow_always", async () => {
+  const rig = await openModeRig({ profile: PermissionProfile.ask });
+  await rig.untilTurnStarted();
+  rig.emit(permissionEvent("req-options", "make build"));
+  await settled(() => {
+    expect(rig.service.view()?.permissions).toHaveLength(1);
+  });
+
+  rig.emit(switchModeEvent("req-mode"));
+  await settled(() => {
+    expect(rig.service.view()?.permissions).toHaveLength(2);
+  });
+
+  const [exec, mode] = rig.service.view()?.permissions ?? [];
+  expect(exec?.options.map((option) => option.kind)).toEqual([
+    "allow_once",
+    "reject_once",
+  ]);
+  expect(mode?.options.map((option) => option.kind)).toEqual([
+    "allow_once",
+    "allow_always",
+    "reject_once",
+  ]);
+  expect(rig.answers).toEqual([]);
 });

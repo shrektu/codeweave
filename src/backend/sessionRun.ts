@@ -13,7 +13,7 @@ import {
 } from "../domain/contextPackage";
 import type { AgentEvent } from "../domain/events";
 import { mergeLimitWindows, type LimitWindow } from "../domain/limitWindows";
-import { decidePermission } from "../domain/permissionPolicy";
+import { profileSupport } from "../domain/permissionModes";
 import { rotationPool } from "../domain/rotationPool";
 import {
   beginAnswer,
@@ -73,13 +73,18 @@ import {
   type PromptImage,
 } from "./agentAdapter";
 import { createInFlight } from "./inFlight";
-import { PROCESS_EXITED_MESSAGE, SESSION_CLOSED_MESSAGE } from "./constants";
+import {
+  ALLOW_ONCE_UNAVAILABLE_MESSAGE,
+  OPTION_KIND_ALLOW_ONCE,
+  PROCESS_EXITED_MESSAGE,
+  PROFILE_UNSUPPORTED_MESSAGE,
+  SESSION_CLOSED_MESSAGE,
+} from "./constants";
 import { ProbeStillRunningError } from "./limitProbe";
 import type { LeaseMode } from "./locks";
-import { pickOption, toPermissionQuery } from "./permissionQuery";
-import { realPermissionContext, withRealPaths } from "./permissionScope";
 import type { StopResult } from "./process/container";
 import type { SessionServiceDeps, ResumeSeed } from "./session";
+import { PermissionRouter } from "./sessionPermissions";
 import { toSessionView } from "./sessionView";
 import { configuredExecutable } from "./settingsService";
 import { transitionError } from "./transitionError";
@@ -91,8 +96,6 @@ import {
   type PromptOverrides,
   type TurnRoutingSpec,
 } from "./turnRouting";
-
-type PermissionRequest = Extract<AgentEvent, { type: "permission_request" }>;
 
 interface RunSpec extends TurnRoutingSpec {
   readonly cwd: string;
@@ -186,7 +189,7 @@ export class SessionRun {
   private readonly nativeByAccount = new Map<string, string>();
   private readonly retired = new WeakSet<AgentHandle>();
   private readonly briefed = new WeakSet<AgentHandle>();
-  private readonly deciding = new Set<string>();
+  private readonly permissions: PermissionRouter;
   private readonly launching = createInFlight();
   private readonly logging = createInFlight();
   private current: AgentHandle | null = null;
@@ -197,7 +200,7 @@ export class SessionRun {
   private compactionHandoff: string | null = null;
   private failure: string | null = null;
   private closed = false;
-  private worktreeRoot: Promise<string> | null = null;
+  private profile: PermissionProfile;
 
   constructor({
     deps,
@@ -226,8 +229,26 @@ export class SessionRun {
     this.provider = provider;
     this.onRuntimeSettled = onRuntimeSettled;
     this.spec = spec;
+    this.profile = spec.profile;
     this.registered = registered;
     this.accounts = accounts;
+    this.permissions = new PermissionRouter({
+      deps,
+      cwd: spec.cwd,
+      profile: () => this.profile,
+      isPending: (requestId) =>
+        this.state.permissions.some(
+          (record) =>
+            record.requestId === requestId && record.state === "pending",
+        ),
+      answer: (requestId, optionId) => {
+        this.answerPermission(requestId, optionId);
+      },
+      maskedText: (error) => this.maskedText(error),
+      publish: () => {
+        this.publish();
+      },
+    });
     this.controller = createRotationController(
       {
         stopAgent: (accountId) => this.stopAgent(accountId),
@@ -267,7 +288,7 @@ export class SessionRun {
       explicitFolder: this.spec.explicitFolder,
       provider: this.provider,
       accounts: this.registered,
-      profile: this.spec.profile,
+      profile: this.profile,
       phase,
       state: this.state,
       limits: [...this.limits.values()],
@@ -276,7 +297,7 @@ export class SessionRun {
         this.current?.compact !== undefined && phase.phase === "running",
       flowRef: this.spec.flowRef,
       orchestrate: this.spec.tools !== null,
-      hiddenRequestIds: this.deciding,
+      hiddenRequestIds: this.permissions.deciding,
     });
   }
 
@@ -493,6 +514,41 @@ export class SessionRun {
     this.deliver(began.record, optionId);
   }
 
+  answerAllowOnce(requestId: string): void {
+    const record = this.state.permissions.find(
+      (item) => item.requestId === requestId,
+    );
+    if (record === undefined) {
+      throw new IpcError(IpcErrorCode.NOT_FOUND, "Unknown permission request");
+    }
+    const option = record.options.find(
+      (item) => item.kind === OPTION_KIND_ALLOW_ONCE,
+    );
+    if (option === undefined) {
+      throw new IpcError(IpcErrorCode.CONFLICT, ALLOW_ONCE_UNAVAILABLE_MESSAGE);
+    }
+    this.answerPermission(requestId, option.optionId);
+  }
+
+  async setProfile(profile: PermissionProfile): Promise<void> {
+    const support = profileSupport(this.provider, profile);
+    if (!support.available) {
+      throw new IpcError(
+        IpcErrorCode.CONFLICT,
+        `${PROFILE_UNSUPPORTED_MESSAGE} (${support.reason})`,
+      );
+    }
+    this.profile = profile;
+    await Promise.all(
+      [...this.handles.values()].map((handle) => handle.setProfile(profile)),
+    );
+    this.publish();
+  }
+
+  cwd(): string {
+    return this.spec.cwd;
+  }
+
   markClosed(): void {
     this.closed = true;
   }
@@ -583,7 +639,7 @@ export class SessionRun {
       return await this.deps.adapter.start({
         account,
         cwd: this.spec.cwd,
-        profile: this.spec.profile,
+        profile: this.profile,
         runId,
         executable: this.deps.resolveExecutable(
           account.provider,
@@ -847,7 +903,7 @@ export class SessionRun {
         this.recordLimit(handle.accountId);
         break;
       case "permission_request":
-        this.routePermission(event);
+        this.permissions.route(event);
         break;
       case "process_exit":
         this.handleExit(handle);
@@ -886,64 +942,6 @@ export class SessionRun {
     }
     this.failure = PROCESS_EXITED_MESSAGE;
     this.controller.dispose();
-  }
-
-  private routePermission(event: PermissionRequest): void {
-    if (this.spec.profile === PermissionProfile.ask) {
-      return;
-    }
-    this.deciding.add(event.requestId);
-    void this.autoAnswer(event);
-  }
-
-  private async autoAnswer(event: PermissionRequest): Promise<void> {
-    const optionId = await this.decideOption(event);
-    this.deciding.delete(event.requestId);
-    try {
-      if (optionId !== null && this.isPending(event.requestId)) {
-        this.answerPermission(event.requestId, optionId);
-      }
-    } catch (error) {
-      console.warn(
-        `auto answer failed: ${event.requestId}: ${this.maskedText(error)}`,
-      );
-    }
-    this.publish();
-  }
-
-  private isPending(requestId: string): boolean {
-    return this.state.permissions.some(
-      (record) => record.requestId === requestId && record.state === "pending",
-    );
-  }
-
-  private async decideOption(event: PermissionRequest): Promise<string | null> {
-    try {
-      const context = await realPermissionContext({
-        worktreeRoot: await this.rootOfWorktree(),
-        homeDir: this.deps.homeDir,
-        protectedPaths: await this.deps.protectedPaths(),
-      });
-      const query = await withRealPaths(
-        toPermissionQuery(event, this.spec.cwd),
-        context,
-      );
-      const decision = decidePermission(query, this.spec.profile, context);
-      return pickOption(decision, event.options);
-    } catch (error) {
-      console.error(
-        `permission decision failed: ${event.requestId}: ${this.maskedText(error)}`,
-      );
-      this.worktreeRoot = null;
-      return null;
-    }
-  }
-
-  private rootOfWorktree(): Promise<string> {
-    this.worktreeRoot ??= this.deps
-      .inspectWorktree(this.spec.cwd)
-      .then((worktree) => (worktree.isRepo ? worktree.root : worktree.cwd));
-    return this.worktreeRoot;
   }
 
   private deliver(answering: PermissionRecord, optionId: string): void {

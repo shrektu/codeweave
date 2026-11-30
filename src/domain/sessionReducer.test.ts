@@ -319,6 +319,7 @@ describe("session reducer: permissions", () => {
         requestId: "r0",
         toolCallId: "t0",
         title: "Read file",
+        kind: "read",
         seq: 0,
         options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
       }),

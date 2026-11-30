@@ -6,6 +6,7 @@ import {
   expireAll,
   resolve,
   settle,
+  visibleOptions,
   type PermissionRecord,
 } from "./permissionRecords";
 
@@ -19,6 +20,7 @@ function pending(requestId = "r1"): PermissionRecord {
     requestId,
     toolCallId: "t1",
     title: "Run tests",
+    kind: "execute",
     seq: 0,
     options: OPTIONS,
   });
@@ -117,6 +119,7 @@ describe("permission records: invalid transitions", () => {
       requestId: "r1",
       toolCallId: "t1",
       title: "Run tests",
+      kind: "execute",
       seq: 0,
       options: OPTIONS,
       state: "expired",
@@ -152,5 +155,43 @@ describe("permission records: invalid transitions", () => {
     ]).map((record) => record.state);
 
     expect(states).toEqual(["expired", "expired", "resolved"]);
+  });
+});
+
+describe("visible permission options", () => {
+  const FULL_OPTIONS = [
+    { optionId: "allow", name: "Allow once", kind: "allow_once" },
+    { optionId: "always", name: "Always allow", kind: "allow_always" },
+    { optionId: "deny", name: "Deny", kind: "reject_once" },
+  ] as const;
+
+  function recordOf(kind: string): PermissionRecord {
+    return createPermissionRecord({
+      requestId: "r1",
+      toolCallId: "t1",
+      title: "Run tests",
+      kind,
+      seq: 0,
+      options: FULL_OPTIONS,
+    });
+  }
+
+  it("hides_allow_always_from_the_view", () => {
+    for (const kind of ["execute", "edit", "read", "fetch"]) {
+      expect(
+        visibleOptions(recordOf(kind)).map((option) => option.kind),
+        kind,
+      ).toEqual(["allow_once", "reject_once"]);
+    }
+  });
+
+  it("keeps_allow_always_for_switch_mode", () => {
+    expect(
+      visibleOptions(recordOf("switch_mode")).map((option) => option.kind),
+    ).toEqual(["allow_once", "allow_always", "reject_once"]);
+  });
+
+  it("keeps_all_options_on_the_record", () => {
+    expect(recordOf("execute").options).toEqual(FULL_OPTIONS);
   });
 });

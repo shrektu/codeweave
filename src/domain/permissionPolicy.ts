@@ -778,6 +778,41 @@ function decideExecute(
   return mostRestrictive(decisions);
 }
 
+export function commandSegments(
+  command: string,
+): readonly (readonly string[])[] | null {
+  if (
+    command.trim() === "" ||
+    UNSUPPORTED_WHITESPACE_PATTERN.test(command) ||
+    UNPARSEABLE_SUBSTRINGS.some((fragment) => command.includes(fragment))
+  ) {
+    return null;
+  }
+  const fdFlags = fdRedirectionFlags(command);
+  if (fdFlags === null) {
+    return null;
+  }
+  const segments = splitSegments(
+    parse(command, (key) => `${VARIABLE_MARKER}${key}`),
+    fdFlags,
+  );
+  if (segments === null || segments.length === 0) {
+    return null;
+  }
+  if (
+    segments.some(
+      (segment) =>
+        segment.redirections.length > 0 ||
+        segment.words.some(
+          (word) => word.includes(VARIABLE_MARKER) || isUnseenExpansion(word),
+        ),
+    )
+  ) {
+    return null;
+  }
+  return segments.map((segment) => segment.words);
+}
+
 function planReadOnly(
   decision: PermissionDecision,
   profile: PermissionProfile,

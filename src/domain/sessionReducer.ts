@@ -226,6 +226,7 @@ function addPermission(
     requestId: event.requestId,
     toolCallId: event.toolCallId,
     title: event.title,
+    kind: event.kind,
     ...(command === undefined ? {} : { command }),
     seq: state.nextSeq,
     options: event.options,

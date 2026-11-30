@@ -36,6 +36,7 @@ import {
 import { VaultStatusSchema } from "./vault";
 import {
   AccountViewSchema,
+  AllowRuleSchema,
   ApiAccountSchema,
   AttachmentViewSchema,
   FileCompletionItemSchema,
@@ -98,7 +99,10 @@ const NonEmptyString = z.string().min(1);
 const NonBlankString = z.string().refine((text) => text.trim().length > 0);
 const EmptyParamsSchema = z.strictObject({});
 const SessionIdParamsSchema = z.strictObject({ sessionId: NonEmptyString });
-const PERMISSION_TARGET_MESSAGE = "Specify exactly one of sessionId or runId";
+export const PERMISSION_TARGET_MESSAGE =
+  "Specify exactly one of sessionId or runId";
+const ALLOW_SCOPES = ["instance", "folder"] as const;
+const AllowScopeSchema = z.enum(ALLOW_SCOPES);
 const ApiKeySchema = z.string().min(MIN_SECRET_LENGTH);
 export const API_KEY_REQUIRED_MESSAGE = "API key is required";
 export const CONSOLE_LOGIN_WITH_KEY_MESSAGE =
@@ -135,6 +139,8 @@ const SettingsPatchSchema = z
     defaultTaskClass: TaskClassSchema.optional(),
     definitionLibrary: z.string().nullable().optional(),
     defaultWorkspace: z.string().nullable().optional(),
+    permissionAllowlist: z.array(AllowRuleSchema).optional(),
+    folderAllowlists: z.record(z.string(), z.array(AllowRuleSchema)).optional(),
   })
   .refine((patch) => Object.values(patch).some((value) => value !== undefined));
 
@@ -161,6 +167,10 @@ export const ParamsSchemas = {
       .optional(),
   }),
   "session/compact": SessionIdParamsSchema,
+  "session/setProfile": z.strictObject({
+    sessionId: NonEmptyString,
+    profile: z.enum(PermissionProfile),
+  }),
   "attachments/stage": z.strictObject({
     name: z.string().min(1).max(255),
     mimeType: z.enum(ImageMimeType),
@@ -197,6 +207,19 @@ export const ParamsSchemas = {
     .strictObject({
       requestId: NonEmptyString,
       optionId: NonEmptyString,
+      sessionId: NonEmptyString.optional(),
+      runId: NonEmptyString.optional(),
+    })
+    .refine(
+      ({ sessionId, runId }) =>
+        (sessionId === undefined) !== (runId === undefined),
+      { message: PERMISSION_TARGET_MESSAGE },
+    ),
+  "permission/allowAlways": z
+    .strictObject({
+      requestId: NonEmptyString,
+      rule: AllowRuleSchema,
+      scope: AllowScopeSchema,
       sessionId: NonEmptyString.optional(),
       runId: NonEmptyString.optional(),
     })
@@ -346,6 +369,7 @@ export const RequestSchema = z.discriminatedUnion("method", [
   requestSchema("session/start"),
   requestSchema("session/prompt"),
   requestSchema("session/compact"),
+  requestSchema("session/setProfile"),
   requestSchema("attachments/stage"),
   requestSchema("attachments/get"),
   requestSchema("files/complete"),
@@ -358,6 +382,7 @@ export const RequestSchema = z.discriminatedUnion("method", [
   requestSchema("history/get"),
   requestSchema("history/archive"),
   requestSchema("permission/answer"),
+  requestSchema("permission/allowAlways"),
   requestSchema("accounts/list"),
   requestSchema("accounts/suggest"),
   requestSchema("accounts/add"),
@@ -403,6 +428,7 @@ const resultSchemaDefinitions = {
   "session/start": SessionViewSchema,
   "session/prompt": z.strictObject({ accepted: z.literal(true) }),
   "session/compact": z.strictObject({ accepted: z.literal(true) }),
+  "session/setProfile": SessionViewSchema,
   "attachments/stage": AttachmentViewSchema,
   "attachments/get": z.strictObject({
     mimeType: z.enum(ImageMimeType),
@@ -422,6 +448,7 @@ const resultSchemaDefinitions = {
   "history/get": StoredSessionSchema,
   "history/archive": SessionHistoryEntrySchema,
   "permission/answer": z.strictObject({ ok: z.literal(true) }),
+  "permission/allowAlways": z.strictObject({ ok: z.literal(true) }),
   "accounts/list": AccountsResultSchema,
   "accounts/suggest": z.strictObject({ configDir: z.string() }),
   "accounts/add": z.strictObject({ account: AccountViewSchema }),
