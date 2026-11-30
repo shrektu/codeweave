@@ -1,6 +1,12 @@
-import type { WorktreeState } from "../domain/types";
+import type { PermissionProfile, WorktreeState } from "../domain/types";
+import { AllowScope } from "../domain/permissionAllowlist";
 import { SWITCH_LOG_SNAPSHOT_LIMIT } from "../shared/constants";
-import { IpcError, IpcErrorCode, type ParamsMap } from "../shared/protocol";
+import {
+  IpcError,
+  IpcErrorCode,
+  PERMISSION_TARGET_MESSAGE,
+  type ParamsMap,
+} from "../shared/protocol";
 import type { SessionView } from "../shared/views";
 
 import { createAccountsService, type AccountsService } from "./accountsService";
@@ -66,6 +72,21 @@ function requireMain(sessions: SessionPool, sessionId: string): SessionService {
     throw new IpcError(IpcErrorCode.NOT_FOUND, SESSION_NOT_FOUND_MESSAGE);
   }
   return service;
+}
+
+interface PermissionTarget {
+  readonly cwd: string | null;
+  canAllowOnce(requestId: string): void;
+  answerAllowOnce(requestId: string): void;
+  approvePlan(requestId: string, profile: PermissionProfile): Promise<void>;
+}
+
+function currentView(service: SessionService): SessionView {
+  const view = service.view();
+  if (view === null) {
+    throw new IpcError(IpcErrorCode.NOT_FOUND, SESSION_NOT_FOUND_MESSAGE);
+  }
+  return view;
 }
 
 function publishAccounts(accounts: AccountsService): void {
@@ -157,6 +178,39 @@ export function createHandlers({
     terminals.retarget(cwd).catch((error: unknown) => {
       console.error("terminal retarget failed", error);
     });
+  const permissionTarget = (
+    sessionId: string | undefined,
+    runId: string | undefined,
+  ): PermissionTarget => {
+    if (runId !== undefined) {
+      return {
+        cwd: flowRuns.cwdOf(runId),
+        canAllowOnce: (requestId) => {
+          flowRuns.canAllowOnce(runId, requestId);
+        },
+        answerAllowOnce: (requestId) => {
+          flowRuns.answerAllowOnce(runId, requestId);
+        },
+        approvePlan: (requestId, profile) =>
+          flowRuns.approvePlan(runId, requestId, profile),
+      };
+    }
+    if (sessionId === undefined) {
+      throw new IpcError(IpcErrorCode.VALIDATION, PERMISSION_TARGET_MESSAGE);
+    }
+    const service = requireMain(sessions, sessionId);
+    return {
+      cwd: service.cwd(),
+      canAllowOnce: (requestId) => {
+        service.canAllowOnce(requestId);
+      },
+      answerAllowOnce: (requestId) => {
+        service.answerAllowOnce(requestId);
+      },
+      approvePlan: (requestId, profile) =>
+        service.approvePlan(requestId, profile),
+    };
+  };
   const resumeSession = async (sessionId: string): Promise<SessionView> => {
     const stored = await history.get(sessionId);
     if (stored === null) {
@@ -244,6 +298,15 @@ export function createHandlers({
       await requireMain(sessions, sessionId).compact();
       return { accepted: true };
     },
+    "session/setProfile": async ({ sessionId, profile }) => {
+      const service = requireMain(sessions, sessionId);
+      await service.setProfile(profile);
+      return currentView(service);
+    },
+    "session/approvePlan": async ({ requestId, profile, sessionId, runId }) => {
+      await permissionTarget(sessionId, runId).approvePlan(requestId, profile);
+      return { ok: true };
+    },
     "attachments/stage": (params) => attachments.stage(params),
     "attachments/get": ({ sessionId, id }) => attachments.read(sessionId, id),
     "files/complete": async ({ cwd, query }) => ({
@@ -273,6 +336,20 @@ export function createHandlers({
       } else if (sessionId !== undefined) {
         requireMain(sessions, sessionId).answerPermission(requestId, optionId);
       }
+      return { ok: true };
+    },
+    "permission/allowAlways": async ({
+      requestId,
+      rule,
+      scope,
+      sessionId,
+      runId,
+    }) => {
+      const target = permissionTarget(sessionId, runId);
+      target.canAllowOnce(requestId);
+      const folder = scope === AllowScope.folder ? target.cwd : null;
+      await settings.addAllowRule(rule, scope, folder);
+      target.answerAllowOnce(requestId);
       return { ok: true };
     },
     "accounts/list": () => accounts.list(),

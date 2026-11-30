@@ -17,8 +17,11 @@ import { useApp } from "../services";
 import { useAsyncAction } from "../useAsyncAction";
 import { useRecentFolders } from "../useRecentFolders";
 
+import { AllowlistSettings } from "./AllowlistSettings";
+import { useBypassGuard } from "./BypassConfirmDialog";
 import { Dialog, type DialogProps } from "./Dialog";
 import { PathField, type PathKind } from "./PathField";
+import { PERMISSION_STRINGS } from "./permissionStrings";
 import { RadioOption } from "./RadioOption";
 
 type SettingsPatch = ParamsMap["settings/set"];
@@ -64,6 +67,9 @@ function SettingsGroup({
 }
 
 function ProfileFieldset({ settings, onPatch }: PatchProps): JSX.Element {
+  const guard = useBypassGuard((profile) => {
+    onPatch({ permissionProfile: profile });
+  });
   return (
     <SettingsGroup title="Permission profile">
       {PROFILE_OPTIONS.map((option) => (
@@ -74,13 +80,14 @@ function ProfileFieldset({ settings, onPatch }: PatchProps): JSX.Element {
           description={option.description}
           checked={settings.permissionProfile === option.value}
           onSelect={() => {
-            onPatch({ permissionProfile: option.value });
+            guard.request(option.value);
           }}
         />
       ))}
       {settings.permissionProfile === PermissionProfile.bypass && (
         <p className="warning">{BYPASS_WARNING}</p>
       )}
+      {guard.dialog}
     </SettingsGroup>
   );
 }
@@ -254,6 +261,9 @@ function SettingsForm({ settings }: { settings: SettingsView }): JSX.Element {
   return (
     <>
       <ProfileFieldset settings={settings} onPatch={onPatch} />
+      <SettingsGroup title={PERMISSION_STRINGS.allowlistTitle}>
+        <AllowlistSettings settings={settings} />
+      </SettingsGroup>
       <AppearanceFieldset settings={settings} onPatch={onPatch} />
       <EffectsFieldset settings={settings} onPatch={onPatch} />
       <RoutingFieldset settings={settings} onPatch={onPatch} />

@@ -144,6 +144,8 @@ export function rotationSettings(profile: PermissionProfile): SettingsFile {
     definitionLibrary: null,
     defaultWorkspace: null,
     recentFolders: [],
+    permissionAllowlist: [],
+    folderAllowlists: {},
   };
 }
 

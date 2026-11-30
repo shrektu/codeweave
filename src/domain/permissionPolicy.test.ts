@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  commandSegments,
   decidePermission,
   type PermissionContext,
   type PermissionDecision,
@@ -550,7 +551,6 @@ describe("compound syntax and find", () => {
       }
     }
   });
-
 });
 
 describe("find", () => {
@@ -1458,5 +1458,54 @@ describe("env set by builtins in earlier segments", () => {
 
   it("allexport_then_plain_assignment_asks", () => {
     expect(run("set -a; HOME=/x; git status")).toEqual(ASK);
+  });
+});
+
+describe("command segments", () => {
+  it("command_segments_split_compound_commands", () => {
+    expect(commandSegments("npm test && npm run lint")).toEqual([
+      ["npm", "test"],
+      ["npm", "run", "lint"],
+    ]);
+    expect(commandSegments("npm test; npm run lint")).toEqual([
+      ["npm", "test"],
+      ["npm", "run", "lint"],
+    ]);
+    expect(commandSegments("npm test | tee out")).toEqual([
+      ["npm", "test"],
+      ["tee", "out"],
+    ]);
+  });
+
+  it("command_segments_keep_quoted_words", () => {
+    expect(commandSegments(`npm test "a b"`)).toEqual([["npm", "test", "a b"]]);
+  });
+
+  it("command_segments_reject_redirections", () => {
+    expect(commandSegments("npm test > /etc/x")).toBeNull();
+    expect(commandSegments("npm test 2>&1")).toBeNull();
+    expect(commandSegments("cat < input")).toBeNull();
+  });
+
+  it("command_segments_reject_substitutions_and_variables", () => {
+    for (const command of [
+      "npm test $(rm x)",
+      "npm test `id`",
+      "npm test $VAR",
+      "npm test <(id)",
+      "npm test {a,b}",
+    ]) {
+      expect(commandSegments(command), command).toBeNull();
+    }
+  });
+
+  it("command_segments_reject_empty_and_unsupported_whitespace", () => {
+    for (const command of ["", "   ", "npm test\nnpm run lint"]) {
+      expect(commandSegments(command), JSON.stringify(command)).toBeNull();
+    }
+  });
+
+  it("command_segments_allow_plain_words", () => {
+    expect(commandSegments("npm test")).toEqual([["npm", "test"]]);
   });
 });

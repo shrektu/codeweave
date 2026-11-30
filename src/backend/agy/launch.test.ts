@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { PermissionProfile } from "../../domain/types";
 
+import { AGY_FOLDER_ENV, AGY_SETTINGS_FILE_ENV } from "./constants";
 import { agyTurnLine, buildAgyLaunch, buildAgyUsageLaunch } from "./launch";
 import { agySettingsFor } from "./permissions";
 
@@ -17,6 +18,8 @@ const PROTECTED: readonly string[] = [
   "/home/u/.config/*/auth*",
 ];
 const SNAPSHOT_DIR = "/tmp/codeweave-agy-snap-abc";
+const SETTINGS_FILE = "/home/u/.config/codeweave/settings.json";
+const FOLDER = "/work/repo";
 
 function launchFor(
   profile: PermissionProfile,
@@ -35,6 +38,8 @@ function launchFor(
     homeDir: HOME_DIR,
     protectedPaths: PROTECTED,
     snapshotDir: SNAPSHOT_DIR,
+    settingsFile: SETTINGS_FILE,
+    folder: FOLDER,
   });
 }
 
@@ -94,6 +99,15 @@ describe("agy launch arguments", () => {
     });
   });
 
+  it("carries_the_settings_file_and_folder_to_the_hook_env", () => {
+    const launch = launchFor(PermissionProfile.ask, null);
+
+    expect(launch.env).toMatchObject({
+      [AGY_SETTINGS_FILE_ENV]: SETTINGS_FILE,
+      [AGY_FOLDER_ENV]: FOLDER,
+    });
+  });
+
   it("relative_config_dir_becomes_an_absolute_gemini_dir", () => {
     const launch = buildAgyLaunch({
       executable: EXECUTABLE,
@@ -107,6 +121,8 @@ describe("agy launch arguments", () => {
       homeDir: HOME_DIR,
       protectedPaths: PROTECTED,
       snapshotDir: SNAPSHOT_DIR,
+      settingsFile: SETTINGS_FILE,
+      folder: FOLDER,
     });
 
     const flag = launch.args.find((arg) => arg.startsWith("--gemini_dir="));
@@ -126,6 +142,8 @@ describe("agy launch environment and turn lines", () => {
       CODEWEAVE_AGY_HOME: HOME_DIR,
       CODEWEAVE_AGY_PROTECTED: '["/home/u/.ssh","/home/u/.config/*/auth*"]',
       CODEWEAVE_AGY_SNAPSHOT_DIR: SNAPSHOT_DIR,
+      CODEWEAVE_AGY_SETTINGS_FILE: SETTINGS_FILE,
+      CODEWEAVE_AGY_FOLDER: FOLDER,
     });
     expect(launch.env).not.toBe(ENV);
   });

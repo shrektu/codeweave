@@ -148,31 +148,34 @@ it("ask_permission_snapshot_and_exact_option_answer", async () => {
       toolCallId: "t1",
       title: "Run pnpm test",
       command: "pnpm test",
+      suggestedRule: { kind: "command", prefix: "pnpm test" },
       seq: 1,
       options: [
         { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
-        {
-          optionId: "allow-always",
-          name: "Always allow",
-          kind: "allow_always",
-        },
         { optionId: "reject-once", name: "Reject", kind: "reject_once" },
       ],
     },
   ]);
 
   const requestId = pending[0]?.requestId ?? "";
+  const sessionId = (await rig.session()).id;
   await expect(
     rig.call("permission/answer", {
-      sessionId: (await rig.session()).id,
+      sessionId,
       requestId,
       optionId: "allow-always",
     }),
-  ).resolves.toEqual({ ok: true });
+  ).rejects.toMatchObject({ code: "VALIDATION" });
+
+  await rig.call("permission/answer", {
+    sessionId,
+    requestId,
+    optionId: "allow-once",
+  });
 
   await turnEnded(rig);
   expect(agentOf(rig).permissionOutcomes).toEqual([
-    { outcome: "selected", optionId: "allow-always" },
+    { outcome: "selected", optionId: "allow-once" },
   ]);
   expect((await rig.session()).permissions).toEqual([]);
 });

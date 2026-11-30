@@ -103,6 +103,26 @@ class FakeMain implements SessionService {
     return undefined;
   }
 
+  answerAllowOnce(): void {
+    return undefined;
+  }
+
+  canAllowOnce(): void {
+    return undefined;
+  }
+
+  setProfile(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  approvePlan(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  cwd(): null {
+    return null;
+  }
+
   isInUse(): boolean {
     return false;
   }

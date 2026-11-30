@@ -304,19 +304,23 @@ describe("acp adapter: prompt from terminal event", () => {
 });
 
 describe("acp adapter: profile", () => {
-  it("acp_bypass_sets_mode_ask_does_not", async () => {
+  it("acp_applies_the_profile_mode_on_start", async () => {
     const bypassRig = await createRig();
     await startHandle(bypassRig, PermissionProfile.bypass);
     const askRig = await createRig();
     const { handle } = await startHandle(askRig, PermissionProfile.ask);
 
     expect(agentOf(bypassRig).modeCalls).toEqual(["bypassPermissions"]);
-    expect(agentOf(askRig).modeCalls).toEqual([]);
+    expect(agentOf(askRig).modeCalls).toEqual(["default"]);
 
     await handle.setProfile(PermissionProfile.ask);
     await handle.setProfile(PermissionProfile.bypass);
 
-    expect(agentOf(askRig).modeCalls).toEqual(["default", "bypassPermissions"]);
+    expect(agentOf(askRig).modeCalls).toEqual([
+      "default",
+      "default",
+      "bypassPermissions",
+    ]);
   });
 });
 

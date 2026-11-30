@@ -117,6 +117,7 @@ async function spawnProbe(
     account,
     cwd: account.configDir,
     profile: PermissionProfile.plan,
+    nativePlan: false,
     runId,
     executable,
   };

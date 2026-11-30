@@ -1,5 +1,10 @@
 import { isAbsolute, join, posix, win32, type PlatformPath } from "node:path";
 
+import {
+  AllowScope,
+  sameRule,
+  type AllowRule,
+} from "../domain/permissionAllowlist";
 import { ProviderId } from "../domain/types";
 import { IpcError, IpcErrorCode, type ParamsMap } from "../shared/protocol";
 import { UPDATER_CONFIG_MESSAGE_TYPE } from "../shared/constants";
@@ -8,6 +13,7 @@ import type { SettingsView } from "../shared/views";
 
 import type { ConnectionRegistry } from "./connections";
 import { RECENT_FOLDERS_LIMIT } from "./constants";
+import { realLocation } from "./permissionScope";
 import { createSerializer } from "./serialize";
 import type { JsonStore, SettingsFile } from "./storage";
 
@@ -24,6 +30,10 @@ const RELATIVE_LIBRARY_MESSAGE =
   "The agents and flows library must be an absolute path";
 const RELATIVE_WORKSPACE_MESSAGE =
   "The default workspace must be an absolute path";
+const RELATIVE_ALLOWLIST_FOLDER_MESSAGE =
+  "An allowlist folder must be an absolute path";
+const FOLDER_SCOPE_NEEDS_FOLDER_MESSAGE =
+  "A folder allowlist rule needs a folder";
 const WINDOWS_PLATFORM = "win32";
 const WINDOWS_SEPARATOR = "\\";
 const POSIX_SEPARATOR = "/";
@@ -34,6 +44,11 @@ export interface SettingsService {
   get(): Promise<SettingsView>;
   set(patch: ParamsMap["settings/set"]): Promise<SettingsView>;
   recordFolder(folder: string): Promise<void>;
+  addAllowRule(
+    rule: AllowRule,
+    scope: AllowScope,
+    folder: string | null,
+  ): Promise<SettingsView>;
 }
 
 type ExecutableSetting = keyof Pick<
@@ -90,6 +105,36 @@ function folderSetting(
   return expanded;
 }
 
+function absoluteFolder(
+  value: string,
+  homeDir: string,
+  relativeMessage: string,
+): string {
+  const trimmed = value.trim();
+  const expanded = expandHome(trimmed, homeDir);
+  if (trimmed === "" || !isAbsolute(expanded)) {
+    throw new IpcError(IpcErrorCode.VALIDATION, relativeMessage);
+  }
+  return expanded;
+}
+
+async function canonicalFolders(
+  folders: Readonly<Record<string, readonly AllowRule[]>>,
+  homeDir: string,
+): Promise<Record<string, AllowRule[]>> {
+  const entries = await Promise.all(
+    Object.entries(folders).map(async ([folder, rules]) => {
+      const absolute = absoluteFolder(
+        folder,
+        homeDir,
+        RELATIVE_ALLOWLIST_FOLDER_MESSAGE,
+      );
+      const key = await realLocation(absolute);
+      return [key, rules.map((rule) => ({ ...rule }))] as const;
+    }),
+  );
+  return Object.fromEntries(entries);
+}
 function pathsFor(platform: NodeJS.Platform): PlatformPath {
   return platform === WINDOWS_PLATFORM ? win32 : posix;
 }
@@ -139,6 +184,13 @@ function toView(settings: SettingsFile, homeDir: string): SettingsView {
     defaultWorkspace: settings.defaultWorkspace,
     defaultWorkspaceResolved: settings.defaultWorkspace ?? homeDir,
     recentFolders: [...settings.recentFolders],
+    permissionAllowlist: [...settings.permissionAllowlist],
+    folderAllowlists: Object.fromEntries(
+      Object.entries(settings.folderAllowlists).map(([folder, rules]) => [
+        folder,
+        [...rules],
+      ]),
+    ),
   };
 }
 
@@ -227,10 +279,52 @@ export function createSettingsService({
             patch.definitionLibrary === undefined || definitionLibrary === null
               ? current.recentFolders
               : [...withRecentFolder(current.recentFolders, definitionLibrary)],
+          permissionAllowlist:
+            patch.permissionAllowlist === undefined
+              ? current.permissionAllowlist
+              : patch.permissionAllowlist.map((rule) => ({ ...rule })),
+          folderAllowlists:
+            patch.folderAllowlists === undefined
+              ? current.folderAllowlists
+              : await canonicalFolders(patch.folderAllowlists, homeDir),
         };
         const view = await publish(next);
         postUpdaterConfig(toUpdaterConfigMessage(next));
         return view;
+      }),
+    addAllowRule: (rule, scope, folder) =>
+      serialized(async () => {
+        const current = await store.readSettings();
+        if (scope === AllowScope.instance) {
+          return current.permissionAllowlist.some((item) =>
+            sameRule(item, rule),
+          )
+            ? toView(current, homeDir)
+            : publish({
+                ...current,
+                permissionAllowlist: [...current.permissionAllowlist, rule],
+              });
+        }
+        if (folder === null || folder.trim() === "") {
+          throw new IpcError(
+            IpcErrorCode.VALIDATION,
+            FOLDER_SCOPE_NEEDS_FOLDER_MESSAGE,
+          );
+        }
+        const key = await realLocation(
+          absoluteFolder(folder, homeDir, RELATIVE_ALLOWLIST_FOLDER_MESSAGE),
+        );
+        const existing = current.folderAllowlists[key] ?? [];
+        if (existing.some((item) => sameRule(item, rule))) {
+          return toView(current, homeDir);
+        }
+        return publish({
+          ...current,
+          folderAllowlists: {
+            ...current.folderAllowlists,
+            [key]: [...existing, rule],
+          },
+        });
       }),
   };
 }

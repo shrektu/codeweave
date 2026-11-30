@@ -47,6 +47,8 @@ describe("json store", () => {
       definitionLibrary: null,
       defaultWorkspace: null,
       recentFolders: [],
+      permissionAllowlist: [],
+      folderAllowlists: {},
     });
   });
 
@@ -70,6 +72,8 @@ describe("json store", () => {
       definitionLibrary: "/srv/library",
       defaultWorkspace: "/srv/work",
       recentFolders: ["/srv/a", "/srv/b"],
+      permissionAllowlist: [],
+      folderAllowlists: {},
     };
 
     await store.writeAccounts([account]);

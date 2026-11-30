@@ -32,6 +32,7 @@ import {
   STOP_REASON_END_TURN,
 } from "../codex/constants";
 import { withTimeout } from "../codex/handshake";
+import { realLocation } from "../permissionScope";
 import type { ProcessContainer, StopResult } from "../process/container";
 
 import {
@@ -82,6 +83,7 @@ export interface AgyAdapterDeps {
   readonly writeHookConfig: (configDir: string) => Promise<void>;
   readonly fingerprintWorkspace: (worktreeRoot: string) => Promise<string>;
   readonly homeDir: string;
+  readonly settingsFile: string;
   readonly protectedPaths: () => Promise<readonly string[]>;
   readonly stopGraceMs?: number;
   readonly startProbeTimeoutMs?: number;
@@ -374,6 +376,7 @@ class AgySession implements AgentHandle {
     model: string | null,
     snapshotDir: string,
   ): Promise<LiveProcess> {
+    const folder = await realLocation(this.spec.cwd);
     const launch = buildAgyLaunch({
       executable: this.deps.executableFor(this.spec),
       env: this.deps.envFor(this.spec),
@@ -386,6 +389,8 @@ class AgySession implements AgentHandle {
       homeDir: this.deps.homeDir,
       protectedPaths: await this.deps.protectedPaths(),
       snapshotDir,
+      settingsFile: this.deps.settingsFile,
+      folder,
     });
     await this.guardWorkspaceConfig();
     const agentProcess = await this.deps.processes.start({

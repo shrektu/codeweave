@@ -4,6 +4,7 @@ import { setImmediate } from "node:timers/promises";
 
 import { afterEach, expect, it } from "vitest";
 
+import { PermissionProfile } from "../../src/domain/types";
 import { IpcErrorCode, type ParamsMap } from "../../src/shared/protocol";
 import type { FlowRunView, SessionView } from "../../src/shared/views";
 import {
@@ -74,6 +75,15 @@ permissionProfile: ask
 ---
 
 Ask before running anything.
+
+---
+id: planner
+role: Plans the change
+provider: claude
+permissionProfile: plan
+---
+
+Plan before writing.
 `;
 
 const REVIEW_EDGES = `edges:
@@ -222,6 +232,13 @@ const FILES: Readonly<Record<string, string>> = {
     `  - id: build
     agent: coder
     provider: codex
+`,
+    "edges: []\n",
+  ),
+  "flows/plan-only.md": flowFile(
+    "plan-only",
+    `  - id: build
+    agent: planner
 `,
     "edges: []\n",
   ),
@@ -997,4 +1014,22 @@ it("flow_stop_during_node_session_start_stops_the_agent", async () => {
     rig.container.contained.map((contained) => contained.stopCalls.length),
   ).toEqual([1]);
   expect((await rig.call("sessions/snapshot", {})).sessions).toEqual([]);
+});
+
+it("claude_flow_node_in_plan_starts_in_default_mode", async () => {
+  const flowRig = await openFlowRig();
+  scriptTurns(flowRig, say("planned"));
+  await startFlow(flowRig, "plan-only");
+  await settled(() => {
+    expect(agentOf(flowRig).modeCalls).toEqual(["default"]);
+  });
+
+  const mainRig = await openRig({ accounts: [ACCOUNT_A] });
+  await mainRig.call("session/start", {
+    cwd: mainRig.cwd,
+    profile: PermissionProfile.plan,
+  });
+  await settled(() => {
+    expect(agentOf(mainRig).modeCalls).toEqual(["plan"]);
+  });
 });

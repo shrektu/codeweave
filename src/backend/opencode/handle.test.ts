@@ -141,6 +141,7 @@ function createHandle(
       },
       cwd: "/nonexistent/work",
       profile: PermissionProfile.ask,
+      nativePlan: true,
       runId: "run-1",
       executable: "/usr/bin/opencode",
       ...(resume === undefined ? {} : { resume }),

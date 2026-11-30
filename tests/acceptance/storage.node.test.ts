@@ -51,6 +51,8 @@ it("settings_without_codex_executable_loads", async () => {
     definitionLibrary: null,
     defaultWorkspace: null,
     recentFolders: [],
+    permissionAllowlist: [],
+    folderAllowlists: {},
   });
 });
 

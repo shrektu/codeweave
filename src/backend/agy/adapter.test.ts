@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -34,11 +34,19 @@ import {
   usageGroup,
   userInputStep,
   waitForEvent,
+  type AgyRig,
+  type ToolRef,
   type UsageScript,
 } from "../../../tests/fakes/fakeAgy";
 import { settlesWithin } from "../../../tests/fakes/fakeCodexAppServer";
 import type { AgentEvent } from "../../domain/events";
-import { AGY_SNAPSHOT_DIR_ENV, AgyToolName } from "./constants";
+import {
+  AGY_FOLDER_ENV,
+  AGY_SNAPSHOT_DIR_ENV,
+  AgyToolName,
+  HOOK_AGENTS_DIR_REASON,
+  HOOK_SUBAGENT_DENIED_REASON,
+} from "./constants";
 import { PermissionProfile } from "../../domain/types";
 import { StopFailureReason, type StopResult } from "../process/container";
 
@@ -488,5 +496,134 @@ describe("agy adapter native resume", () => {
 
     expect(result.handle.nativeSessionId).toBeNull();
     await result.handle.stop(0);
+  });
+});
+
+interface HookProbe {
+  readonly decision: unknown;
+  readonly env: Readonly<Record<string, string>>;
+}
+
+async function hookDecisionOn(
+  rig: AgyRig,
+  profile: PermissionProfile,
+  tool: ToolRef,
+): Promise<HookProbe> {
+  rig.container.scriptTurn([
+    initStep(CONV),
+    userInputStep(at(CONV, 0)),
+    hookStep(at(CONV, 1), tool, rig.cwd),
+    textDeltaStep(at(CONV, 1), "done"),
+    resultStep(CONV, { status: "SUCCESS", response: "done" }),
+  ]);
+  const { handle } = await startAgyHandle(rig, profile);
+  await handle.prompt("go", { model: null });
+  const spawn = rig.container.agySpawns()[0];
+  const line = spawn?.contained.hookOutputs[0];
+  if (spawn === undefined || line === undefined) {
+    throw new Error("hook produced no output");
+  }
+  return { decision: JSON.parse(line), env: spawn.spec.env };
+}
+
+async function hookDecision(
+  profile: PermissionProfile,
+  toolOf: (cwd: string) => ToolRef,
+  settings?: unknown,
+): Promise<HookProbe> {
+  const rig = await createAgyRig();
+  if (settings !== undefined) {
+    await writeFile(rig.settingsFile, JSON.stringify(settings));
+  }
+  return hookDecisionOn(rig, profile, toolOf(rig.cwd));
+}
+
+const HOOK_OUTSIDE_RM = "rm -rf /work/elsewhere";
+const HOOK_RM_RULES = [{ kind: "command", prefix: "rm -rf" }];
+const hookRmTool = (): ToolRef => ({
+  name: AgyToolName.runCommand,
+  parameters: { CommandLine: HOOK_OUTSIDE_RM },
+});
+
+describe("agy adapter hook allowlist", () => {
+  it.each([PermissionProfile.unattended, PermissionProfile.acceptEdits])(
+    "allowlisted_command_is_allowed_under_%s",
+    async (profile) => {
+      const probe = await hookDecision(profile, hookRmTool, {
+        permissionAllowlist: HOOK_RM_RULES,
+      });
+
+      expect(probe.decision).toEqual({ decision: "allow" });
+    },
+  );
+
+  it("allowlisted_command_is_denied_in_plan", async () => {
+    const probe = await hookDecision(PermissionProfile.plan, hookRmTool, {
+      permissionAllowlist: HOOK_RM_RULES,
+    });
+
+    expect(probe.decision).toMatchObject({ decision: "deny" });
+  });
+
+  it("missing_settings_file_uses_normal_policy", async () => {
+    const probe = await hookDecision(PermissionProfile.unattended, hookRmTool);
+
+    expect(probe.decision).toMatchObject({ decision: "deny" });
+  });
+});
+
+describe("agy adapter hook allowlist guards", () => {
+  it("agents_dir_deny_wins_over_allowlist", async () => {
+    const probe = await hookDecision(
+      PermissionProfile.acceptEdits,
+      (cwd) => ({
+        name: AgyToolName.writeFile,
+        parameters: { Path: join(cwd, ".agents", "x.md") },
+      }),
+      { permissionAllowlist: [{ kind: "tool", name: "edit" }] },
+    );
+
+    expect(probe.decision).toEqual({
+      decision: "deny",
+      reason: HOOK_AGENTS_DIR_REASON,
+    });
+  });
+
+  it("subagent_deny_wins_over_allowlist", async () => {
+    const probe = await hookDecision(
+      PermissionProfile.unattended,
+      () => ({ name: AgyToolName.invokeSubagent, parameters: {} }),
+      { permissionAllowlist: [{ kind: "tool", name: "invoke_subagent" }] },
+    );
+
+    expect(probe.decision).toEqual({
+      decision: "deny",
+      reason: HOOK_SUBAGENT_DENIED_REASON,
+    });
+  });
+
+  it("folder_rules_match_the_launched_folder", async () => {
+    const rig = await createAgyRig();
+    const folder = await realpath(rig.cwd);
+    await writeFile(
+      rig.settingsFile,
+      JSON.stringify({ folderAllowlists: { [folder]: HOOK_RM_RULES } }),
+    );
+
+    const probe = await hookDecisionOn(rig, PermissionProfile.unattended, {
+      name: AgyToolName.runCommand,
+      parameters: { CommandLine: HOOK_OUTSIDE_RM },
+    });
+
+    expect(probe.env[AGY_FOLDER_ENV]).toBe(folder);
+    expect(probe.decision).toEqual({ decision: "allow" });
+  });
+
+  it("folder_rules_do_not_match_another_folder", async () => {
+    const probe = await hookDecision(PermissionProfile.unattended, hookRmTool, {
+      folderAllowlists: { "/work/other": HOOK_RM_RULES },
+    });
+
+    expect(probe.decision).toMatchObject({ decision: "deny" });
   });
 });

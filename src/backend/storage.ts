@@ -24,7 +24,7 @@ import {
   type ApiAccount,
   type SwitchLogEntry,
 } from "../domain/types";
-import { ApiAccountSchema } from "../shared/views";
+import { ApiAccountSchema, AllowRuleSchema } from "../shared/views";
 
 import {
   ACCOUNTS_FILE,
@@ -75,6 +75,11 @@ export const SettingsFileSchema = z.object({
   definitionLibrary: z.string().nullable().default(null),
   defaultWorkspace: z.string().nullable().default(null),
   recentFolders: z.array(z.string()).default([]).catch([]),
+  permissionAllowlist: z.array(AllowRuleSchema).default([]).catch([]),
+  folderAllowlists: z
+    .record(z.string(), z.array(AllowRuleSchema))
+    .default({})
+    .catch({}),
 });
 
 const SwitchLogEntrySchema = z.object({
@@ -121,6 +126,7 @@ function withoutDefaultAuth(file: AccountsFile): object {
     ),
   };
 }
+export type SettingsFileInput = z.input<typeof SettingsFileSchema>;
 export type SettingsFile = z.infer<typeof SettingsFileSchema>;
 
 const DEFAULT_SETTINGS: SettingsFile = {
@@ -140,6 +146,8 @@ const DEFAULT_SETTINGS: SettingsFile = {
   definitionLibrary: null,
   defaultWorkspace: null,
   recentFolders: [],
+  permissionAllowlist: [],
+  folderAllowlists: {},
 };
 
 export class StorageCorruptError extends Error {
@@ -156,7 +164,7 @@ export interface JsonStore {
   readAccounts(): Promise<Account[]>;
   writeAccounts(accounts: readonly Account[]): Promise<void>;
   readSettings(): Promise<SettingsFile>;
-  writeSettings(settings: SettingsFile): Promise<void>;
+  writeSettings(settings: SettingsFileInput): Promise<void>;
   appendSwitchLog(entry: SwitchLogEntry): Promise<void>;
   readSwitchLog(limit: number): Promise<SwitchLogEntry[]>;
 }
@@ -256,7 +264,11 @@ export function createJsonStore(dir: string): JsonStore {
       );
     },
     writeSettings: (settings) =>
-      writeJson(settingsPath, SettingsFileSchema, settings),
+      writeJson(
+        settingsPath,
+        SettingsFileSchema,
+        SettingsFileSchema.parse(settings),
+      ),
     async appendSwitchLog(entry): Promise<void> {
       await mkdir(dir, { recursive: true });
       await appendFile(switchLogPath, `${JSON.stringify(entry)}\n`);

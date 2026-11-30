@@ -18,6 +18,7 @@ import {
 import { RouteSource } from "../domain/routing";
 import { TaskClass, TaskClassSchema } from "../domain/taskClass";
 import { emptyUsageLedger } from "../domain/usageLedger";
+import type { AllowRule } from "../domain/permissionAllowlist";
 import {
   Appearance,
   DefinitionSource,
@@ -38,6 +39,23 @@ import { SWITCH_LOG_SNAPSHOT_LIMIT } from "./constants";
 
 const NonEmptyString = z.string().min(1);
 const NO_CONSOLE_LOGIN_MESSAGE = "This provider has no Console login";
+const ALLOW_RULE_COMMAND = "command";
+const ALLOW_RULE_TOOL = "tool";
+const AllowRulePrefixSchema = z.string().trim().min(1);
+
+export const AllowRuleSchema: z.ZodType<AllowRule> = z.discriminatedUnion(
+  "kind",
+  [
+    z.strictObject({
+      kind: z.literal(ALLOW_RULE_COMMAND),
+      prefix: AllowRulePrefixSchema,
+    }),
+    z.strictObject({
+      kind: z.literal(ALLOW_RULE_TOOL),
+      name: NonEmptyString,
+    }),
+  ],
+);
 
 export const AccountRuntimeViewSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("ready") }),
@@ -203,6 +221,8 @@ export const PermissionViewSchema = z.strictObject({
   toolCallId: z.string(),
   title: z.string(),
   command: z.string().optional(),
+  plan: z.string().optional(),
+  suggestedRule: AllowRuleSchema.optional(),
   seq: z.number().int(),
   options: z
     .array(
@@ -510,6 +530,8 @@ export const SettingsViewSchema = z.strictObject({
   defaultWorkspace: z.string().nullable(),
   defaultWorkspaceResolved: z.string(),
   recentFolders: z.array(z.string()),
+  permissionAllowlist: z.array(AllowRuleSchema).optional(),
+  folderAllowlists: z.record(z.string(), z.array(AllowRuleSchema)).optional(),
 });
 export type SettingsView = z.infer<typeof SettingsViewSchema>;
 

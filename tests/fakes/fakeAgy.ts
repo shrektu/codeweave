@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -509,6 +509,7 @@ async function runSteps(
         await runHook({
           readInput: () => Promise.resolve(JSON.stringify(step.payload)),
           env,
+          readText: (path) => readFile(path, "utf8"),
           write: (line) => {
             contained.hookOutputs.push(line);
           },
@@ -730,6 +731,7 @@ export interface AgyRig {
   readonly container: ScriptedAgyContainer;
   readonly cwd: string;
   readonly configDir: string;
+  readonly settingsFile: string;
   readonly hookWrites: HookConfigWrite[];
   start(
     profile?: PermissionProfile,
@@ -751,6 +753,7 @@ export function agySpecFor(
     account,
     cwd,
     profile,
+    nativePlan: true,
     runId,
     executable: AGY_RIG_EXECUTABLE,
     ...(tools === undefined ? {} : { tools }),
@@ -760,6 +763,7 @@ export function agySpecFor(
 
 export interface AgyRigOptions {
   readonly fingerprintWorkspace?: (worktreeRoot: string) => Promise<string>;
+  readonly settingsFile?: string;
 }
 
 export async function createAgyRig(
@@ -767,6 +771,7 @@ export async function createAgyRig(
 ): Promise<AgyRig> {
   const cwd = await mkdtemp(join(tmpdir(), "codeweave-agy-"));
   const configDir = await mkdtemp(join(tmpdir(), "codeweave-agy-acct-"));
+  const settingsFile = options.settingsFile ?? join(configDir, "settings.json");
   rigDirs.push(cwd, configDir);
   const account: Account = { ...AGY_RIG_ACCOUNT, configDir };
   const container = new ScriptedAgyContainer();
@@ -786,6 +791,7 @@ export async function createAgyRig(
     },
     fingerprintWorkspace: options.fingerprintWorkspace ?? fingerprintAgentsDir,
     homeDir: AGY_RIG_HOME_DIR,
+    settingsFile,
     protectedPaths: () => Promise.resolve(AGY_RIG_PROTECTED),
     processes: rigProcesses(container),
     container,
@@ -808,6 +814,7 @@ export async function createAgyRig(
     container,
     cwd,
     configDir,
+    settingsFile,
     hookWrites,
     start: (profile = PermissionProfile.ask, runId = "run-1", tools, resume) =>
       adapter.start(agySpecFor(cwd, profile, runId, account, tools, resume)),

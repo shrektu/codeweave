@@ -96,6 +96,30 @@ async function startInPlace(tools: ToolClient): Promise<FlowRunView> {
   );
 }
 
+it("orchestrator_session_starts_in_default_native_mode", async () => {
+  const rig = await openOrchestrated();
+
+  await rig.call("session/start", { cwd: rig.cwd, orchestrate: true });
+
+  expect(agentOf(rig).modeCalls).toEqual(["default"]);
+});
+
+it("orchestrator_switch_to_plan_mid_session_keeps_default_mode", async () => {
+  const rig = await openOrchestrated();
+  const started = await rig.call("session/start", {
+    cwd: rig.cwd,
+    orchestrate: true,
+  });
+  expect(agentOf(rig).modeCalls).toEqual(["default"]);
+
+  await rig.call("session/setProfile", {
+    sessionId: started.id,
+    profile: "plan",
+  });
+
+  expect(agentOf(rig).modeCalls).toEqual(["default", "default"]);
+});
+
 it("starts_an_orchestrate_session_with_plan_profile_and_the_flow_tools_without_leaking_the_token", async () => {
   const rig = await openOrchestrated();
 

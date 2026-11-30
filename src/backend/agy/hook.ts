@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 import { runHook } from "./hookRun";
 
 async function readStdin(): Promise<string> {
@@ -12,6 +14,7 @@ async function readStdin(): Promise<string> {
 await runHook({
   readInput: readStdin,
   env: process.env,
+  readText: (path) => readFile(path, "utf8"),
   write: (line) => {
     process.stdout.write(line);
   },

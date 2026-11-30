@@ -1,3 +1,4 @@
+import { symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
@@ -54,6 +55,8 @@ describe("settings service", () => {
       defaultWorkspace: null,
       defaultWorkspaceResolved: homeDir,
       recentFolders: [],
+      permissionAllowlist: [],
+      folderAllowlists: {},
     });
   });
 
@@ -78,6 +81,8 @@ describe("settings service", () => {
       definitionLibrary: null,
       defaultWorkspace: null,
       recentFolders: [],
+      permissionAllowlist: [],
+      folderAllowlists: {},
     };
     const expectedView = { ...expected, defaultWorkspaceResolved: homeDir };
     expect(view).toEqual(expectedView);
@@ -133,6 +138,8 @@ describe("settings service", () => {
       defaultWorkspace: null,
       defaultWorkspaceResolved: homeDir,
       recentFolders: [],
+      permissionAllowlist: [],
+      folderAllowlists: {},
     });
   });
 
@@ -296,6 +303,8 @@ describe("settings service", () => {
       defaultWorkspace: null,
       defaultWorkspaceResolved: homeDir,
       recentFolders: [],
+      permissionAllowlist: [],
+      folderAllowlists: {},
     });
   });
 
@@ -381,5 +390,122 @@ describe("settings service", () => {
     expect(first).toEqual(["C:\\x"]);
     expect(second).toBe(first);
     expect(third).toBe(first);
+  });
+});
+
+const COMMAND_RULE = { kind: "command", prefix: "npm test" } as const;
+const TOOL_RULE = { kind: "tool", name: "edit" } as const;
+
+describe("permission allowlist settings", () => {
+  it("settings_without_allowlist_fields_load_defaults", async () => {
+    const dir = await makeTempDir();
+    await writeFile(
+      join(dir, "settings.json"),
+      '{"version":1,"permissionProfile":"plan","effectLevel":"low","claudeExecutable":null}',
+    );
+    const service = createSettingsService({
+      store: createJsonStore(dir),
+      broadcast: () => undefined,
+      postUpdaterConfig: () => undefined,
+      homeDir: dir,
+    });
+
+    const view = await service.get();
+
+    expect(view.permissionAllowlist).toEqual([]);
+    expect(view.folderAllowlists).toEqual({});
+  });
+
+  it("settings_set_replaces_allowlists", async () => {
+    const { service } = await setup();
+    const folder = await makeTempDir();
+
+    await service.set({
+      permissionAllowlist: [COMMAND_RULE],
+      folderAllowlists: { [folder]: [TOOL_RULE] },
+    });
+    const replaced = await service.set({
+      permissionAllowlist: [TOOL_RULE],
+      folderAllowlists: {},
+    });
+
+    expect(replaced.permissionAllowlist).toEqual([TOOL_RULE]);
+    expect(replaced.folderAllowlists).toEqual({});
+    expect((await service.get()).permissionAllowlist).toEqual([TOOL_RULE]);
+  });
+
+  it("settings_set_rejects_relative_allowlist_folder", async () => {
+    const { service } = await setup();
+
+    await expect(
+      service.set({ folderAllowlists: { "relative/folder": [TOOL_RULE] } }),
+    ).rejects.toMatchObject({ code: "VALIDATION" });
+  });
+
+  it("settings_set_normalizes_allowlist_folder_to_realpath", async () => {
+    const { service } = await setup();
+    const real = await makeTempDir();
+    const alias = `${real}-alias`;
+    await symlink(real, alias, "dir");
+
+    const view = await service.set({
+      folderAllowlists: { [alias]: [COMMAND_RULE] },
+    });
+
+    expect(view.folderAllowlists).toEqual({ [real]: [COMMAND_RULE] });
+  });
+});
+
+describe("permission allow rule storage", () => {
+  it("add_allow_rule_stores_instance_rule_and_publishes", async () => {
+    const { service, broadcast } = await setup();
+
+    const view = await service.addAllowRule(COMMAND_RULE, "instance", null);
+
+    expect(view.permissionAllowlist).toEqual([COMMAND_RULE]);
+    expect(broadcast).toHaveBeenCalledWith("settings/changed", view);
+  });
+
+  it("add_allow_rule_dedupes_instance_rule", async () => {
+    const { service, store, broadcast } = await setup();
+    const writes = vi.spyOn(store, "writeSettings");
+    await service.addAllowRule(COMMAND_RULE, "instance", null);
+
+    const view = await service.addAllowRule(COMMAND_RULE, "instance", null);
+
+    expect(view.permissionAllowlist).toEqual([COMMAND_RULE]);
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(broadcast).toHaveBeenCalledTimes(1);
+  });
+
+  it("add_allow_rule_stores_folder_rule_under_realpath", async () => {
+    const { service } = await setup();
+    const real = await makeTempDir();
+    const alias = `${real}-alias`;
+    await symlink(real, alias, "dir");
+
+    const view = await service.addAllowRule(TOOL_RULE, "folder", alias);
+
+    expect(view.folderAllowlists).toEqual({ [real]: [TOOL_RULE] });
+  });
+
+  it("add_allow_rule_folder_scope_requires_folder", async () => {
+    const { service } = await setup();
+
+    await expect(
+      service.addAllowRule(TOOL_RULE, "folder", null),
+    ).rejects.toMatchObject({ code: "VALIDATION" });
+  });
+
+  it("add_allow_rule_keeps_existing_folder_rules", async () => {
+    const { service } = await setup();
+    const folder = await makeTempDir();
+    await service.addAllowRule(COMMAND_RULE, "folder", folder);
+
+    const view = await service.addAllowRule(TOOL_RULE, "folder", folder);
+
+    expect(view.folderAllowlists).toEqual({
+      [folder]: [COMMAND_RULE, TOOL_RULE],
+    });
   });
 });

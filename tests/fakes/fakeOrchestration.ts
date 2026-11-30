@@ -125,6 +125,22 @@ export class FakeRuns implements FlowRunService {
     return undefined;
   }
 
+  answerAllowOnce(): void {
+    return undefined;
+  }
+
+  canAllowOnce(): void {
+    return undefined;
+  }
+
+  approvePlan(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  cwdOf(): string | null {
+    return null;
+  }
+
   isOpen(runId: string): boolean {
     return this.open.has(runId);
   }
