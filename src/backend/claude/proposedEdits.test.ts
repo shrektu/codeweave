@@ -12,7 +12,6 @@ const LONG_FILE_LINES = 150;
 const EDIT_LINE = 120;
 const CONTAINING_LINE = 117;
 const HUNK_LINES = 7;
-const TOO_LONG_NAME = 300;
 
 let dir = "";
 
@@ -232,7 +231,7 @@ it("claude_multiedit_with_a_failing_step_has_no_proposal", async () => {
 });
 
 it("claude_unreadable_file_has_no_proposal", async () => {
-  const file = join(dir, "x".repeat(TOO_LONG_NAME));
+  const file = join(dir, "bad\u0000name");
 
   expect(
     await claudeProposedDiffs({ file_path: file, content: "text\n" }, dir),
