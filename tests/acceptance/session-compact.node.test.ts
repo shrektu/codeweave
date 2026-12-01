@@ -339,6 +339,7 @@ async function storeHistorySession(
     messages: [],
     toolCalls: [],
     turns: [],
+    taskLists: [],
     lastTurn: null,
     usage: emptyUsageLedger(),
     nativeSessions,

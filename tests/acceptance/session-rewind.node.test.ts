@@ -99,6 +99,7 @@ async function seedStoredSession(
     messages: [],
     toolCalls: [],
     turns: [],
+    taskLists: [],
     lastTurn: null,
     usage: emptyUsageLedger(),
     nativeSessions: [],

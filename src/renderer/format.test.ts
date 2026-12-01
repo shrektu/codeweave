@@ -476,6 +476,7 @@ it("stored_history_view_cannot_compact", () => {
     messages: [],
     toolCalls: [],
     turns: [],
+    taskLists: [],
     lastTurn: null,
     usage: emptyUsageLedger(),
     nativeSessions: [],

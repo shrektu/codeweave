@@ -15,6 +15,7 @@ import {
   mapAgentMessageDelta,
   mapItemCompleted,
   mapItemStarted,
+  mapPlanUpdated,
   mapTurnError,
   mergeRateLimits,
   permissionsPermission,
@@ -28,6 +29,7 @@ import {
   ThreadItemSchema,
   type RateLimitSnapshot,
   type ThreadItem,
+  type TurnPlanUpdatedParams,
 } from "./protocol";
 
 function item(raw: Readonly<Record<string, unknown>>): ThreadItem {
@@ -781,6 +783,59 @@ describe("codex proposed diffs of a file change", () => {
       itemId: "f3",
       paths: ["/w/a.ts"],
       diffs: [],
+    });
+  });
+});
+
+function planParams(
+  steps: readonly (readonly [string, string])[],
+): TurnPlanUpdatedParams {
+  return {
+    threadId: "thr-1",
+    turnId: "turn-1",
+    explanation: null,
+    plan: steps.map(([step, status]) => ({ step, status })),
+  };
+}
+
+describe("codex plan mapping", () => {
+  it("maps the plan statuses to the task list", () => {
+    expect(
+      mapPlanUpdated(
+        planParams([
+          ["Read the code", "completed"],
+          ["Write the change", "inProgress"],
+          ["Run the tests", "pending"],
+        ]),
+      ),
+    ).toEqual({
+      type: "task_list",
+      entries: [
+        { content: "Read the code", status: "completed" },
+        { content: "Write the change", status: "in_progress" },
+        { content: "Run the tests", status: "pending" },
+      ],
+    });
+  });
+
+  it("maps an unknown plan status to pending", () => {
+    expect(mapPlanUpdated(planParams([["Blocked step", "blocked"]]))).toEqual({
+      type: "task_list",
+      entries: [{ content: "Blocked step", status: "pending" }],
+    });
+  });
+
+  it("drops a plan step with empty content", () => {
+    expect(
+      mapPlanUpdated(
+        planParams([
+          ["  ", "pending"],
+          ["Real step", "completed"],
+        ]),
+      ),
+    ).toEqual({
+      type: "task_list",
+      entries: [{ content: "Real step", status: "completed" }],
     });
   });
 });

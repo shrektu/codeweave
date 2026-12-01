@@ -14,6 +14,7 @@ import {
   type NewSessionRequest,
   type NewSessionResponse,
   type PermissionOption,
+  type PlanEntry,
   type PromptResponse,
   type RequestPermissionOutcome,
   type RequestPermissionRequest,
@@ -114,6 +115,10 @@ export type NotificationStep =
       readonly type: "usage_update";
       readonly meta?: Readonly<Record<string, unknown>>;
       readonly cost?: Cost;
+    }
+  | {
+      readonly type: "plan";
+      readonly entries: readonly PlanEntry[];
     };
 
 export type ScriptStep =
@@ -259,6 +264,8 @@ function toUpdate(step: NotificationStep): SessionUpdate {
         ...(step.cost === undefined ? {} : { cost: step.cost }),
         ...(step.meta === undefined ? {} : { _meta: { ...step.meta } }),
       };
+    case "plan":
+      return { sessionUpdate: "plan", entries: [...step.entries] };
   }
 }
 

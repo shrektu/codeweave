@@ -45,6 +45,8 @@ export function sessionView(overrides: Partial<SessionView> = {}): SessionView {
     orchestrate: true,
     imageInput: true,
     canCompact: false,
+    taskLists: [],
+    taskListSupport: true,
     prompts: [],
     ...overrides,
   };

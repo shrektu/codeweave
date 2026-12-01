@@ -2,14 +2,12 @@ import { randomUUID } from "node:crypto";
 
 import type { z } from "zod";
 
-import { contextUsageOf } from "../../domain/contextUsage";
 import {
-  UsageReportMode,
   type AgentEvent,
   type FileDiff,
 } from "../../domain/events";
 import { ERROR_KIND_RATE_LIMIT } from "../../domain/constants";
-import { ProviderId, type PermissionProfile } from "../../domain/types";
+import type { PermissionProfile } from "../../domain/types";
 import {
   AgentStartFailure,
   InvalidOptionError,
@@ -51,6 +49,7 @@ import {
   mapAgentMessageDelta,
   mapItemCompleted,
   mapItemStarted,
+  mapPlanUpdated,
   mapTurnError,
   mergeRateLimits,
   permissionsPermission,
@@ -58,6 +57,7 @@ import {
   replaceRateLimits,
   sandboxPolicyFor,
   toRateLimitEvent,
+  tokenUsageEvents,
   type ProfilePolicy,
   type RateLimitState,
 } from "./events";
@@ -94,6 +94,7 @@ import {
   TurnCompletedParamsSchema,
   TurnStartedParamsSchema,
   TurnStartResponseSchema,
+  TurnPlanUpdatedParamsSchema,
   type Turn,
 } from "./protocol";
 import {
@@ -589,33 +590,21 @@ class CodexAppServerSession implements AgentHandle {
     if (parsed?.threadId !== this.threadId) {
       return;
     }
-    const usage = contextUsageOf(
-      parsed.tokenUsage.last.totalTokens,
-      parsed.tokenUsage.modelContextWindow,
-    );
-    if (usage !== null) {
-      this.emit({ type: "context_usage", usage });
+    for (const event of tokenUsageEvents(parsed)) {
+      this.emit(event);
     }
-    const totals = parsed.tokenUsage.total;
-    if (totals.inputTokens === undefined || totals.outputTokens === undefined) {
+  }
+
+  private onTurnPlanUpdated(params: unknown): void {
+    const parsed = this.parse(
+      TurnPlanUpdatedParamsSchema,
+      CodexNotification.turnPlanUpdated,
+      params,
+    );
+    if (parsed?.threadId !== this.threadId) {
       return;
     }
-    const cached = totals.cachedInputTokens ?? 0;
-    const reasoning = totals.reasoningOutputTokens ?? 0;
-    this.emit({
-      type: "usage_report",
-      provider: ProviderId.codex,
-      key: parsed.threadId,
-      mode: UsageReportMode.cumulative,
-      tokens: {
-        input: Math.max(totals.inputTokens - cached, 0),
-        output: Math.max(totals.outputTokens - reasoning, 0),
-        cacheRead: cached,
-        cacheWrite: totals.cacheWriteInputTokens ?? 0,
-        reasoning,
-      },
-      cost: null,
-    });
+    this.emit(mapPlanUpdated(parsed));
   }
 
   private onNotification(method: string, params: unknown): void {
@@ -625,6 +614,9 @@ class CodexAppServerSession implements AgentHandle {
         return;
       case CodexNotification.tokenUsageUpdated:
         this.onTokenUsageUpdated(params);
+        return;
+      case CodexNotification.turnPlanUpdated:
+        this.onTurnPlanUpdated(params);
         return;
       case CodexNotification.itemStarted:
         this.onItemStarted(params);

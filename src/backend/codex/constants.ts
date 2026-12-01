@@ -20,6 +20,7 @@ export const CodexNotification = {
   rateLimitsUpdated: "account/rateLimits/updated",
   modelRerouted: "model/rerouted",
   tokenUsageUpdated: "thread/tokenUsage/updated",
+  turnPlanUpdated: "turn/plan/updated",
 } as const;
 
 export const CodexServerRequest = {
@@ -41,6 +42,12 @@ export const CodexItemStatus = {
   completed: "completed",
   failed: "failed",
   declined: "declined",
+} as const;
+
+export const CodexPlanStatus = {
+  pending: "pending",
+  inProgress: "inProgress",
+  completed: "completed",
 } as const;
 
 export const CodexTurnStatus = {

@@ -118,6 +118,7 @@ function nextSeqOf(stored: StoredSession): number {
     ...stored.messages.map((message) => message.seq),
     ...stored.toolCalls.map((tool) => tool.seq),
     ...stored.turns.map((turn) => turn.promptSeq),
+    ...stored.taskLists.map((list) => list.seq),
   ];
   return Math.max(...seqs) + 1;
 }
@@ -152,6 +153,7 @@ export function buildResumeSeed(
     messages: stored.messages,
     turns: stored.turns,
     toolCalls,
+    taskLists: stored.taskLists,
     turnLog: [],
     previousTurnLog: [],
     permissions: [],
@@ -339,11 +341,13 @@ class SessionHistoryImpl implements SessionHistory {
     );
     const toolCalls = stored.toolCalls.filter((tool) => tool.seq < promptSeq);
     const turns = stored.turns.filter((turn) => turn.promptSeq < promptSeq);
+    const taskLists = stored.taskLists.filter((list) => list.seq < promptSeq);
     const cut =
       prompts.length !== stored.prompts.length ||
       messages.length !== stored.messages.length ||
       toolCalls.length !== stored.toolCalls.length ||
-      turns.length !== stored.turns.length;
+      turns.length !== stored.turns.length ||
+      taskLists.length !== stored.taskLists.length;
     const updatedAt = this.deps.now();
     const title = prompts.length > 0 ? titleOf(prompts) : stored.title;
     const truncated: StoredSession = {
@@ -354,6 +358,7 @@ class SessionHistoryImpl implements SessionHistory {
       messages,
       toolCalls,
       turns,
+      taskLists,
       lastTurn: cut ? null : stored.lastTurn,
       nativeSessions: [],
     };
@@ -468,6 +473,7 @@ class SessionHistoryImpl implements SessionHistory {
       messages: view.messages,
       toolCalls: view.toolCalls,
       turns: view.turns,
+      taskLists: view.taskLists,
       lastTurn: view.lastTurn,
       usage: view.usage,
       nativeSessions: native,

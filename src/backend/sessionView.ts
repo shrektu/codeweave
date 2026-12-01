@@ -1,5 +1,6 @@
 import { PROVIDER_IMAGE_INPUT } from "../domain/attachments";
 import type { FileDiff } from "../domain/events";
+import { PROVIDER_TASK_LIST } from "../domain/taskList";
 import { suggestedRule, type AllowRule } from "../domain/permissionAllowlist";
 import {
   SWITCH_MODE_KIND,
@@ -136,6 +137,10 @@ export function toSessionView(input: SessionViewInput): SessionView {
     activeProvider,
     messages: state.messages.map((message) => ({ ...message })),
     toolCalls: state.toolCalls.map(toToolCallView),
+    taskLists: state.taskLists.map((list) => ({
+      seq: list.seq,
+      entries: list.entries.map((entry) => ({ ...entry })),
+    })),
     permissions: pendingPermissions(input),
     limits: [...input.limits],
     lastTurn: state.lastTurn,
@@ -149,6 +154,7 @@ export function toSessionView(input: SessionViewInput): SessionView {
     orchestrate: input.orchestrate,
     imageInput: PROVIDER_IMAGE_INPUT[activeProvider],
     canCompact: input.canCompact,
+    taskListSupport: PROVIDER_TASK_LIST[activeProvider],
     prompts: state.prompts.map((prompt) => ({
       ...prompt,
       attachments: [...prompt.attachments],

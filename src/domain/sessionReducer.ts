@@ -16,6 +16,7 @@ import {
 } from "./permissionRecords";
 import type { RouteSource } from "./routing";
 import type { TaskClass } from "./taskClass";
+import { sameEntries, type TaskEntry, type TaskListSnapshot } from "./taskList";
 import {
   applyUsageReport,
   emptyUsageLedger,
@@ -68,6 +69,7 @@ export interface SessionState {
   readonly messages: readonly AssistantMessage[];
   readonly turns: readonly TurnRouteEntry[];
   readonly toolCalls: readonly ToolCallEntry[];
+  readonly taskLists: readonly TaskListSnapshot[];
   readonly turnLog: readonly TurnLogEntry[];
   readonly previousTurnLog: readonly TurnLogEntry[];
   readonly permissions: readonly PermissionRecord[];
@@ -83,6 +85,7 @@ export const INITIAL_SESSION_STATE: SessionState = {
   messages: [],
   turns: [],
   toolCalls: [],
+  taskLists: [],
   turnLog: [],
   previousTurnLog: [],
   permissions: [],
@@ -207,6 +210,27 @@ function applyUpdate<T extends TurnLogEntry>(
     return entries;
   }
   return entries.with(index, { ...existing, ...patch });
+}
+
+function addTaskList(
+  state: SessionState,
+  entries: readonly TaskEntry[],
+): SessionState {
+  const last = state.taskLists.at(-1);
+  if (
+    (last !== undefined && sameEntries(last.entries, entries)) ||
+    (last === undefined && entries.length === 0)
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    taskLists: [
+      ...state.taskLists,
+      { seq: state.nextSeq, entries: entries.map((entry) => ({ ...entry })) },
+    ],
+    nextSeq: state.nextSeq + 1,
+  };
 }
 
 function settlePermission(
@@ -336,6 +360,8 @@ export function reduceSession(
       return appendText(state, event.messageId, event.text);
     case "tool_call":
       return addToolCall(state, event);
+    case "task_list":
+      return addTaskList(state, event.entries);
     case "tool_call_update": {
       const patch = entryPatch(event);
       return {

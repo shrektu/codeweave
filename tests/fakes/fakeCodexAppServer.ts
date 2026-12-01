@@ -232,6 +232,26 @@ export function agentDelta(itemId: string, delta: string): TurnStep {
   };
 }
 
+export interface PlanUpdatedStep {
+  readonly step: string;
+  readonly status: string;
+}
+
+export function planUpdated(
+  steps: readonly PlanUpdatedStep[],
+  threadId?: string,
+): TurnStep {
+  return {
+    type: "notify",
+    method: "turn/plan/updated",
+    params: {
+      ...(threadId === undefined ? {} : { threadId }),
+      plan: steps.map((entry) => ({ step: entry.step, status: entry.status })),
+      explanation: null,
+    },
+  };
+}
+
 export function commandApproval(
   itemId: string,
   command: string,

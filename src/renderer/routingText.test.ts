@@ -135,6 +135,8 @@ function sessionOf(overrides: Partial<SessionView>): SessionView {
     orchestrate: false,
     imageInput: true,
     canCompact: false,
+    taskLists: [],
+    taskListSupport: true,
     prompts: [],
     ...overrides,
   };

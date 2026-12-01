@@ -73,6 +73,19 @@ export const ThreadTokenUsageUpdatedParamsSchema = z.looseObject({
   }),
 });
 
+export const TurnPlanUpdatedParamsSchema = z.looseObject({
+  threadId: z.string(),
+  turnId: z.string(),
+  explanation: z.string().nullish(),
+  plan: z.array(
+    z.looseObject({
+      step: z.string(),
+      status: z.string(),
+    }),
+  ),
+});
+export type TurnPlanUpdatedParams = z.infer<typeof TurnPlanUpdatedParamsSchema>;
+
 export const CodexErrorInfoSchema = z.union([
   z.string(),
   z.record(z.string(), z.unknown()),
