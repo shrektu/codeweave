@@ -428,6 +428,10 @@ async function handlerRig(attachments: AttachmentStore): Promise<HandlerRig> {
       observeRun: () => undefined,
       forget: () => undefined,
       views: () => [],
+      markReverted: () => undefined,
+      clearReverted: () => undefined,
+      setPositionedDiff: () => undefined,
+      isWholeReverted: () => false,
     },
   });
   return { handlers, service, cwd };

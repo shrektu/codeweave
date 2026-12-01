@@ -100,6 +100,7 @@ describe("codex item mapping: edits and searches", () => {
     expect(fileChangeOf(change)).toEqual({
       itemId: "f1",
       paths: ["/w/a.ts", "/w/b.ts"],
+      diffs: [],
     });
     expect(fileChangeOf(item(commandItem("c", "ls", "inProgress")))).toBeNull();
   });
@@ -135,6 +136,7 @@ describe("codex item mapping: edits and searches", () => {
             path: "/w/mod.ts",
             change: "modified",
             patch: "@@ -1 +1 @@\n-old\n+new",
+            oldSideVerified: true,
           },
           {
             path: "/w/old.ts",
@@ -174,6 +176,48 @@ describe("codex item mapping: edits and searches", () => {
         ],
       },
     ]);
+  });
+
+  it("codex_moved_update_is_not_old_side_verified", () => {
+    const completed = item({
+      type: "fileChange",
+      id: "fc-move-unverified",
+      status: "completed",
+      changes: [
+        {
+          path: "/w/old.ts",
+          kind: { type: "update", move_path: "/w/renamed.ts" },
+          diff: "@@ -1,2 +1,2 @@\n-old line\n+new line\n keep\n",
+        },
+      ],
+    });
+
+    const [event] = mapItemCompleted(completed);
+    if (event?.type !== "tool_call_update") {
+      throw new Error("expected a tool call update");
+    }
+    expect(event.diffs?.[0]).not.toHaveProperty("oldSideVerified");
+  });
+
+  it("codex_unmoved_update_is_old_side_verified", () => {
+    const completed = item({
+      type: "fileChange",
+      id: "fc-unmoved",
+      status: "completed",
+      changes: [
+        {
+          path: "/w/a.ts",
+          kind: { type: "update" },
+          diff: "@@ -1,2 +1,2 @@\n-old line\n+new line\n keep\n",
+        },
+      ],
+    });
+
+    const [event] = mapItemCompleted(completed);
+    if (event?.type !== "tool_call_update") {
+      throw new Error("expected a tool call update");
+    }
+    expect(event.diffs?.[0]).toMatchObject({ oldSideVerified: true });
   });
 
   it("codex_oversized_patch_is_omitted", () => {
@@ -695,5 +739,48 @@ describe("codex profile and permission mapping", () => {
       { optionId: "grant", name: "Grant", kind: "allow_once" },
       { optionId: "deny", name: "Deny", kind: "reject_once" },
     ]);
+  });
+});
+
+describe("codex proposed diffs of a file change", () => {
+  const RAW_DIFF = [
+    "diff --git a/src/a.ts b/src/a.ts",
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -1 +1 @@",
+    "-old",
+    "+new",
+  ].join("\n");
+
+  it("file_change_carries_its_stripped_patch", () => {
+    const change = item(
+      fileChangeItem("f2", ["/w/a.ts", "/w/b.ts"], "inProgress", [
+        RAW_DIFF,
+        "",
+      ]),
+    );
+
+    expect(fileChangeOf(change)).toEqual({
+      itemId: "f2",
+      paths: ["/w/a.ts", "/w/b.ts"],
+      diffs: [
+        {
+          path: "/w/a.ts",
+          change: "modified",
+          patch: "@@ -1 +1 @@\n-old\n+new",
+          oldSideVerified: true,
+        },
+      ],
+    });
+  });
+
+  it("codex_empty_diff_is_dropped", () => {
+    const change = item(fileChangeItem("f3", ["/w/a.ts"], "inProgress", [""]));
+
+    expect(fileChangeOf(change)).toEqual({
+      itemId: "f3",
+      paths: ["/w/a.ts"],
+      diffs: [],
+    });
   });
 });

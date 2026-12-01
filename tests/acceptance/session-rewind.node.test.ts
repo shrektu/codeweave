@@ -615,3 +615,52 @@ it("a rewind to a new prompt whose seq equals N-1 restores the state at the cut"
   });
   expect(await readFile(a, "utf8")).toBe("v1\n");
 });
+
+it("rewind_matches_master_for_snippet_edits", async () => {
+  const rig = await rigWithUserData("cw-rewind-snippet-");
+  await rig.call("session/start", startParams(rig));
+  const session = await rig.session();
+  const a = join(rig.cwd, "a.txt");
+  const afterText = "import a\n\nexport b";
+  await writeFile(a, afterText, "utf8");
+  const agent = latestAgent(rig);
+  toolCounter += 1;
+  const toolCallId = `edit-${String(toolCounter)}`;
+  agent.enqueue([
+    { type: "tool_call", toolCallId, title: "Edit", kind: "edit" },
+    {
+      type: "tool_call_update",
+      toolCallId,
+      status: "completed",
+      content: [
+        {
+          type: "diff",
+          path: a,
+          oldText: "console.log(x)",
+          newText: "",
+        },
+      ],
+    },
+    END_TURN,
+  ]);
+  await rig.call("session/prompt", {
+    sessionId: session.id,
+    text: "remove the log",
+  });
+  await turnEnded(rig);
+  const prompt = (await rig.session()).prompts[0];
+  if (prompt === undefined) {
+    throw new Error("the prompt was not recorded");
+  }
+  await awaitCheckpointPlan(rig, session.id, prompt.seq);
+
+  const result = await rig.call("session/rewind", {
+    sessionId: session.id,
+    promptSeq: prompt.seq,
+    mode: FILES,
+    overwrite: [],
+  });
+
+  expect(await readFile(a, "utf8")).toBe(afterText);
+  expect(result.report?.restored ?? []).not.toContain(a);
+});

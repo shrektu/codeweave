@@ -209,6 +209,28 @@ describe("agy adapter environment", () => {
   });
 });
 
+it("agy_permission_has_no_proposed_diffs", async () => {
+  const { rig, handle, events } = await readyHandle();
+  rig.container.scriptTurn([
+    initStep(CONV),
+    userInputStep(at(CONV, 0)),
+    toolStep(at(CONV, 1), "DONE", {
+      name: "write_file",
+      parameters: { Path: "/work/repo/notes.md", Content: "new" },
+    }),
+    resultStep(CONV, { status: "SUCCESS", response: "written" }),
+  ]);
+
+  await handle.prompt("edit the notes", { model: null });
+
+  expect(events.filter((event) => event.type === "permission_request")).toEqual(
+    [],
+  );
+  expect(() => {
+    handle.answerPermission("req-1", "allow");
+  }).toThrow(UnknownPermissionError);
+});
+
 describe("agy adapter stdin", () => {
   it("prompt_is_written_as_one_exact_stdin_line", async () => {
     const { rig, handle } = await readyHandle();

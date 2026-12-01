@@ -9,6 +9,8 @@ import type {
 
 import type { CheckpointStore } from "./checkpointStore";
 import { FLOW_RUNNING_MESSAGE } from "./constants";
+import type { EditedFilesTracker } from "./editedFiles";
+import { KeyedMutex } from "./keyedMutex";
 import type { SessionHistory } from "./sessionHistory";
 import type { SessionService } from "./session";
 import type { SessionPool } from "./sessionPool";
@@ -21,6 +23,7 @@ export interface RewindServiceDeps {
   readonly sessions: Pick<SessionPool, "main" | "closeMain">;
   readonly history: Pick<SessionHistory, "get" | "flush" | "truncate">;
   readonly checkpoints: Pick<CheckpointStore, "plan" | "restore" | "fold">;
+  readonly editedFiles: Pick<EditedFilesTracker, "clearReverted">;
   readonly hasOpenFlowRuns: () => boolean;
   readonly resume: (sessionId: string) => Promise<SessionView>;
 }
@@ -80,7 +83,10 @@ async function rewindConversation(
   return wasLive ? deps.resume(params.sessionId) : null;
 }
 
-export function createRewindService(deps: RewindServiceDeps): RewindService {
+export function createRewindService(
+  deps: RewindServiceDeps,
+  mutex: KeyedMutex = new KeyedMutex(),
+): RewindService {
   async function preview(
     params: ParamsMap["session/rewindPreview"],
   ): Promise<RestorePlanView> {
@@ -89,7 +95,7 @@ export function createRewindService(deps: RewindServiceDeps): RewindService {
     return deps.checkpoints.plan(params.sessionId, params.promptSeq);
   }
 
-  async function rewind(
+  async function rewindFiles(
     params: ParamsMap["session/rewind"],
   ): Promise<RewindResultView> {
     const live = deps.sessions.main(params.sessionId);
@@ -113,6 +119,12 @@ export function createRewindService(deps: RewindServiceDeps): RewindService {
             params.promptSeq,
             params.overwrite,
           );
+    if (report !== null) {
+      deps.editedFiles.clearReverted(params.sessionId, {
+        paths: [...report.restored, ...report.deleted],
+        promptSeq: params.promptSeq,
+      });
+    }
     const session =
       params.mode === RewindMode.files
         ? null
@@ -120,5 +132,8 @@ export function createRewindService(deps: RewindServiceDeps): RewindService {
     return { promptText: prompt.text, report, session };
   }
 
-  return { preview, rewind };
+  return {
+    preview,
+    rewind: (params) => mutex.run(params.sessionId, () => rewindFiles(params)),
+  };
 }

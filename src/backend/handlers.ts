@@ -16,14 +16,17 @@ import type { AttachmentStore } from "./attachmentStore";
 import type { CheckpointStore } from "./checkpointStore";
 import { FLOW_RUNNING_MESSAGE } from "./constants";
 import { createDefinitionRoots } from "./definitionLibrary";
+import { createEditRevertService } from "./editRevert";
 import type { EditedFilesTracker } from "./editedFiles";
 import type { FileCompletion } from "./fileCompletion";
 import { listFlows, saveFlow } from "./flows";
 import type { FlowRunService } from "./flowRuns";
 import type { IpcHandlers } from "./ipcServer";
+import { KeyedMutex } from "./keyedMutex";
 import type { LimitProbeService } from "./limitProbe";
 import type { ModelCatalogService } from "./opencode/catalog";
 import type { OrchestratorService } from "./orchestrator/service";
+import { protectedPaths } from "./protectedPaths";
 import { createRewindService } from "./rewind";
 import type { KeyStore } from "./secrets/keyStore";
 import type { SecretVault } from "./secrets/vault";
@@ -239,13 +242,36 @@ export function createHandlers({
     await retargetTerminal(view.cwd);
     return view;
   };
-  const rewind = createRewindService({
-    sessions,
-    history,
-    checkpoints,
-    hasOpenFlowRuns: () => flowRuns.hasOpenRuns(),
-    resume: resumeSession,
-  });
+  const revertMutex = new KeyedMutex();
+  const rewind = createRewindService(
+    {
+      sessions,
+      history,
+      checkpoints,
+      editedFiles,
+      hasOpenFlowRuns: () => flowRuns.hasOpenRuns(),
+      resume: resumeSession,
+    },
+    revertMutex,
+  );
+  const protectedPathsNow = async (): Promise<readonly string[]> =>
+    protectedPaths({
+      homeDir,
+      userData,
+      accountDirs: (await store.readAccounts()).map(
+        (account) => account.configDir,
+      ),
+    });
+  const revert = createEditRevertService(
+    {
+      sessions,
+      checkpoints,
+      editedFiles,
+      hasOpenFlowRuns: () => flowRuns.hasOpenRuns(),
+      protectedPaths: protectedPathsNow,
+    },
+    revertMutex,
+  );
   return {
     ping: () => ({ pong: true, backendPid: process.pid }),
     "sessions/snapshot": async () => ({
@@ -276,6 +302,7 @@ export function createHandlers({
     "session/resume": ({ sessionId }) => resumeSession(sessionId),
     "session/rewindPreview": (params) => rewind.preview(params),
     "session/rewind": (params) => rewind.rewind(params),
+    "session/revertEdits": (params) => revert.revert(params),
     "history/list": async () => ({ entries: await history.list() }),
     "history/get": async ({ sessionId }) => {
       const stored = await history.get(sessionId);

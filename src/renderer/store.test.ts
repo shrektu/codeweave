@@ -461,6 +461,10 @@ it("edited_files_event_upserts_by_session", async () => {
             toolCallId: "tc-1",
             runId: null,
             agent: "session",
+            editKey: "main\u0000tc-1\u00000",
+            revertedHunks: [],
+            fullyReverted: false,
+            revertable: false,
             diff: {
               path: "/repo/a.ts",
               change: "modified" as const,

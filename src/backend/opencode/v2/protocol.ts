@@ -200,6 +200,7 @@ const PermissionAskedSchema = z.looseObject({
     ...SESSION_SHAPE,
     action: z.string(),
     resources: z.array(z.string()).default([]),
+    metadata: z.unknown().optional(),
     source: z.looseObject({ id: z.string().optional() }).optional(),
   }),
 });

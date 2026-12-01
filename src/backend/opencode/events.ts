@@ -2,8 +2,10 @@ import { resolve } from "node:path";
 
 import { OPENCODE_COST_CURRENCY } from "../../domain/constants";
 import {
+  FileChange,
   UsageReportMode,
   type AgentEvent,
+  type FileDiff,
   type ToolCallStatus,
 } from "../../domain/events";
 import { ProviderId } from "../../domain/types";
@@ -13,6 +15,7 @@ import {
   OPTION_KIND_ALLOW_ONCE,
   OPTION_KIND_REJECT_ONCE,
 } from "../constants";
+import { strippedDiffOf } from "../fileDiff";
 
 import {
   OPTION_NAME_ALLOW_ALWAYS,
@@ -91,6 +94,8 @@ const PERMISSION_KINDS: Readonly<Record<string, string>> = {
   edit: TOOL_KIND_EDIT,
   webfetch: TOOL_KIND_FETCH,
 };
+
+const PERMISSION_EDIT = "edit";
 
 const PERMISSION_TITLES: Readonly<Record<string, string>> = {
   bash: TITLE_RUN_COMMAND,
@@ -219,13 +224,33 @@ function permissionInput(
     : {};
 }
 
+function editDiffsOf(
+  properties: PermissionAskedProperties,
+  cwd: string,
+): FileDiff[] {
+  const diff = stringOf(properties.metadata.diff);
+  const filepath = stringOf(properties.metadata.filepath);
+  if (diff === undefined || diff === "" || filepath === undefined) {
+    return [];
+  }
+  const fileDiff = strippedDiffOf(
+    resolve(cwd, filepath),
+    FileChange.modified,
+    diff,
+  );
+  return [
+    "patch" in fileDiff ? { ...fileDiff, oldSideVerified: true } : fileDiff,
+  ];
+}
+
 function permissionRequest(
   properties: PermissionAskedProperties,
   cwd: string,
   toolInputs: ReadonlyMap<string, unknown>,
 ): AgentEvent {
-  const locations =
-    properties.permission === "edit" ? editLocations(properties, cwd) : [];
+  const editing = properties.permission === PERMISSION_EDIT;
+  const locations = editing ? editLocations(properties, cwd) : [];
+  const proposedDiffs = editing ? editDiffsOf(properties, cwd) : [];
   return {
     type: "permission_request",
     requestId: properties.id,
@@ -238,6 +263,7 @@ function permissionRequest(
       workdirOf(properties, cwd, toolInputs),
     ),
     locations,
+    ...(proposedDiffs.length === 0 ? {} : { proposedDiffs }),
     options: PERMISSION_OPTIONS,
   };
 }

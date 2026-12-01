@@ -96,6 +96,7 @@ export interface SessionService {
   ): Promise<SessionView>;
   prompt(text: string, overrides?: PromptOverrides): Promise<void>;
   compact(): Promise<void>;
+  queuePromptNote(note: string): void;
   stop(): Promise<void>;
   answerPermission(requestId: string, optionId: string): void;
   answerAllowOnce(requestId: string): void;
@@ -469,6 +470,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     },
     compact: async () => {
       await requireRun().compact();
+    },
+    queuePromptNote: (note) => {
+      requireRun().queuePromptNote(note);
     },
     stop: async () => {
       await interruptStart();

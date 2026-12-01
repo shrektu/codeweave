@@ -79,6 +79,7 @@ export interface PermissionStep {
   readonly title: string;
   readonly kind: ToolKind;
   readonly rawInput?: unknown;
+  readonly content?: readonly ToolCallContent[];
   readonly paths: readonly string[];
   readonly options: readonly PermissionOption[];
 }
@@ -499,6 +500,7 @@ export class FakeAcpAgent {
         title: step.title,
         kind: step.kind,
         rawInput: step.rawInput,
+        ...(step.content === undefined ? {} : { content: [...step.content] }),
         locations: step.paths.map((path) => ({ path })),
       },
       options: [...step.options],

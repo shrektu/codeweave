@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import type { AgentEvent } from "../../domain/events";
+import type { AgentEvent, FileDiff } from "../../domain/events";
 
 import { createEventMapper } from "./events";
 import { parseOpencodeEvent, type OpencodeEvent } from "./protocol";
@@ -497,5 +497,98 @@ describe("session events", () => {
         }),
       ]),
     ).toEqual([]);
+  });
+});
+
+const EDIT_OPTIONS = [
+  { optionId: "once", name: "Allow once", kind: "allow_once" },
+  { optionId: "always", name: "Always allow", kind: "allow_always" },
+  { optionId: "reject", name: "Reject", kind: "reject_once" },
+];
+
+const HEADERED_EDIT_DIFF = [
+  "Index: a.ts",
+  "===================================================================",
+  "--- a.ts",
+  "+++ a.ts",
+  "@@ -1 +1 @@",
+  "-old",
+  "+new",
+].join("\n");
+
+const STRIPPED_EDIT_DIFF = "@@ -1 +1 @@\n-old\n+new";
+
+function editPermissionEvent(
+  requestId: string,
+  file: string,
+  proposedDiffs?: readonly FileDiff[],
+): AgentEvent {
+  return {
+    type: "permission_request",
+    requestId,
+    toolCallId: requestId,
+    title: "Edit file",
+    kind: "edit",
+    rawInput: { file_path: resolve(CWD, file) },
+    locations: [resolve(CWD, file)],
+    ...(proposedDiffs === undefined ? {} : { proposedDiffs }),
+    options: EDIT_OPTIONS,
+  };
+}
+
+describe("edit permission metadata", () => {
+  it("opencode_v1_edit_permission_strips_diff_headers", () => {
+    const mapped = mapAll([
+      permission({
+        id: "per_edit",
+        permission: "edit",
+        patterns: ["a.ts"],
+        metadata: { filepath: "a.ts", diff: HEADERED_EDIT_DIFF },
+      }),
+    ]);
+
+    expect(mapped).toEqual([
+      editPermissionEvent("per_edit", "a.ts", [
+        {
+          path: resolve(CWD, "a.ts"),
+          change: "modified",
+          patch: STRIPPED_EDIT_DIFF,
+          oldSideVerified: true,
+        },
+      ]),
+    ]);
+  });
+
+  it("malformed_opencode_metadata_yields_no_diffs", () => {
+    const mapped = mapAll([
+      permission({
+        permission: "edit",
+        patterns: ["a.ts"],
+        metadata: { filepath: "a.ts", diff: 42 },
+      }),
+    ]);
+
+    expect(mapped).toEqual([editPermissionEvent("per_1", "a.ts")]);
+  });
+
+  it("empty_or_missing_diff_yields_no_diffs", () => {
+    const mapped = mapAll([
+      permission({
+        permission: "edit",
+        patterns: ["a.ts"],
+        metadata: { filepath: "a.ts", diff: "" },
+      }),
+      permission({
+        id: "per_edit_2",
+        permission: "edit",
+        patterns: ["b.ts"],
+        metadata: { filepath: "b.ts" },
+      }),
+    ]);
+
+    expect(mapped).toEqual([
+      editPermissionEvent("per_1", "a.ts"),
+      editPermissionEvent("per_edit_2", "b.ts"),
+    ]);
   });
 });

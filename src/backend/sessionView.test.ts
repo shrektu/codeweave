@@ -72,6 +72,7 @@ function base(overrides: BaseOverrides = {}): PermissionBase {
     kind: "execute",
     ...(command === null ? {} : { command }),
     seq: 0,
+    proposedDiffs: [],
     options: [ALLOW_ONCE, REJECT],
     ...rest,
   };
@@ -112,5 +113,30 @@ describe("toSessionView pending permission suggestions", () => {
 
   it("suggested_rule_absent_without_allow_once", () => {
     expect(viewOf(base({ options: [REJECT] })).suggestedRule).toBe(undefined);
+  });
+});
+
+describe("toSessionView proposed diffs", () => {
+  const DIFF = {
+    path: "/home/user/project/a.ts",
+    change: "modified" as const,
+    patch: "@@ -1 +1 @@\n-old\n+new",
+  };
+
+  it("pending_permission_view_carries_its_proposed_diffs", () => {
+    const view = viewOf(
+      base({
+        kind: "edit",
+        title: "Edit a.ts",
+        command: null,
+        proposedDiffs: [DIFF],
+      }),
+    );
+
+    expect(view.proposedDiffs).toEqual([DIFF]);
+  });
+
+  it("pending_permission_without_diffs_has_an_empty_list", () => {
+    expect(viewOf(base()).proposedDiffs).toEqual([]);
   });
 });

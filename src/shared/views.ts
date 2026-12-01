@@ -120,6 +120,7 @@ export const FileDiffViewSchema = z.union([
     path: z.string(),
     change: z.enum(FileChange),
     patch: z.string(),
+    oldSideVerified: z.literal(true).optional(),
   }),
   z.strictObject({
     path: z.string(),
@@ -134,6 +135,10 @@ export const EditViewSchema = z.strictObject({
   runId: z.string().nullable(),
   agent: z.string(),
   diff: FileDiffViewSchema,
+  editKey: z.string(),
+  revertedHunks: z.array(z.int()).default([]),
+  fullyReverted: z.boolean().default(false),
+  revertable: z.boolean().default(false),
 });
 export type EditView = z.infer<typeof EditViewSchema>;
 
@@ -224,6 +229,7 @@ export const PermissionViewSchema = z.strictObject({
   plan: z.string().optional(),
   suggestedRule: AllowRuleSchema.optional(),
   seq: z.number().int(),
+  proposedDiffs: z.array(FileDiffViewSchema).default([]),
   options: z
     .array(
       z.strictObject({

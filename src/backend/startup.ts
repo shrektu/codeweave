@@ -699,11 +699,15 @@ export async function startBackend(deps: BackendDeps): Promise<Backend> {
     publish: (edits) => {
       deps.broadcast("editedFiles/changed", edits);
     },
+    positioned: (sessionId) => checkpoints.positionedEntries(sessionId),
   });
   const checkpoints = createCheckpointStore({
     dir: join(userData, CHECKPOINTS_DIR),
     maxSessionBytes: CHECKPOINT_MAX_SESSION_BYTES,
     protectedPaths: protectedPathsNow,
+    onPositionedDiff: (sessionId, editKey, diff) => {
+      editedFiles.setPositionedDiff(sessionId, editKey, diff);
+    },
   });
   const attachments = createAttachmentStore({
     dir: join(userData, ATTACHMENTS_DIR),

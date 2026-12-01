@@ -74,6 +74,10 @@ class FakeMain implements SessionService {
     return Promise.resolve();
   }
 
+  queuePromptNote(): void {
+    return undefined;
+  }
+
   onViewChanged(listener: (view: SessionView | null) => void): () => void {
     this.listeners.add(listener);
     return () => {

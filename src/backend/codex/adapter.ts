@@ -3,7 +3,11 @@ import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 
 import { contextUsageOf } from "../../domain/contextUsage";
-import { UsageReportMode, type AgentEvent } from "../../domain/events";
+import {
+  UsageReportMode,
+  type AgentEvent,
+  type FileDiff,
+} from "../../domain/events";
 import { ERROR_KIND_RATE_LIMIT } from "../../domain/constants";
 import { ProviderId, type PermissionProfile } from "../../domain/types";
 import {
@@ -120,7 +124,10 @@ class CodexAppServerSession implements AgentHandle {
   private readonly rpc: CodexRpc;
   private readonly listeners = new Set<Listener>();
   private readonly pending = new Map<string, PendingApproval>();
-  private readonly fileChangePaths = new Map<string, string[]>();
+  private readonly fileChanges = new Map<
+    string,
+    { paths: string[]; diffs: FileDiff[] }
+  >();
   private readonly exitSignal: Promise<void>;
   private readonly rateLimitReadTimeoutMs: number;
   private resolveExit: () => void = () => undefined;
@@ -669,7 +676,10 @@ class CodexAppServerSession implements AgentHandle {
     }
     const fileChange = fileChangeOf(parsed.item);
     if (fileChange !== null) {
-      this.fileChangePaths.set(fileChange.itemId, fileChange.paths);
+      this.fileChanges.set(fileChange.itemId, {
+        paths: fileChange.paths,
+        diffs: fileChange.diffs,
+      });
     }
     for (const event of mapItemStarted(parsed.item)) {
       this.emit(event);
@@ -813,12 +823,14 @@ class CodexAppServerSession implements AgentHandle {
       this.rejectInvalid(id);
       return;
     }
+    const known = this.fileChanges.get(parsed.itemId);
     this.requestApproval(
       id,
       fileChangePermission(
         randomUUID(),
         parsed.itemId,
-        this.fileChangePaths.get(parsed.itemId) ?? [],
+        known?.paths ?? [],
+        known?.diffs ?? [],
       ),
       DECISION_ANSWERS,
     );

@@ -67,7 +67,7 @@ function mapMessageChunk(
   ];
 }
 
-function textSnapshot(text: string): FileSnapshot {
+export function textSnapshot(text: string): FileSnapshot {
   if (Buffer.byteLength(text, "utf8") > DIFF_MAX_FILE_BYTES) {
     return { kind: SnapshotKind.tooLarge };
   }

@@ -22,6 +22,7 @@ function pending(requestId = "r1"): PermissionRecord {
     title: "Run tests",
     kind: "execute",
     seq: 0,
+    proposedDiffs: [],
     options: OPTIONS,
   });
 }
@@ -121,6 +122,7 @@ describe("permission records: invalid transitions", () => {
       title: "Run tests",
       kind: "execute",
       seq: 0,
+      proposedDiffs: [],
       options: OPTIONS,
       state: "expired",
     });
@@ -173,6 +175,7 @@ describe("visible permission options", () => {
       kind,
       ...(plan === undefined ? {} : { plan }),
       seq: 0,
+      proposedDiffs: [],
       options: FULL_OPTIONS,
     });
   }
@@ -202,5 +205,42 @@ describe("visible permission options", () => {
 
   it("keeps_all_options_on_the_record", () => {
     expect(recordOf("execute").options).toEqual(FULL_OPTIONS);
+  });
+});
+
+describe("expired permission records", () => {
+  it("expired_record_keeps_its_proposed_diffs", () => {
+    const record = createPermissionRecord({
+      requestId: "r1",
+      toolCallId: "t1",
+      title: "Edit a.ts",
+      kind: "edit",
+      seq: 0,
+      proposedDiffs: [
+        {
+          path: "/w/a.ts",
+          change: "modified",
+          patch: "@@ -1 +1 @@\n-old\n+new",
+        },
+      ],
+      options: OPTIONS,
+    });
+
+    expect(expireAll([record])[0]).toEqual({
+      requestId: "r1",
+      toolCallId: "t1",
+      title: "Edit a.ts",
+      kind: "edit",
+      seq: 0,
+      proposedDiffs: [
+        {
+          path: "/w/a.ts",
+          change: "modified",
+          patch: "@@ -1 +1 @@\n-old\n+new",
+        },
+      ],
+      options: [...OPTIONS],
+      state: "expired",
+    });
   });
 });

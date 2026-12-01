@@ -70,6 +70,10 @@ it("switch_log_list_skips_malformed_lines", async () => {
       observeRun: () => undefined,
       forget: () => undefined,
       views: () => [],
+      markReverted: () => undefined,
+      clearReverted: () => undefined,
+      setPositionedDiff: () => undefined,
+      isWholeReverted: () => false,
     },
   });
 

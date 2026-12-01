@@ -39,6 +39,7 @@ function recordOf(
     title: "Run tests",
     kind: "execute",
     seq: 0,
+    proposedDiffs: [],
     options,
   });
 }

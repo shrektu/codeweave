@@ -731,6 +731,8 @@ export function App(): JSX.Element {
           (entry) => entry.sessionId === sessionId,
         ) ?? null);
   const editedFileCount = sessionEdits?.files.length ?? 0;
+  const flowRunOpen =
+    state.snapshot?.flowRuns.some((run) => isRunOpen(run.status)) ?? false;
 
   return (
     <div className="app">
@@ -898,6 +900,9 @@ export function App(): JSX.Element {
             <EditedFilesPanel
               edits={sessionEdits}
               cwd={activeSession?.cwd ?? null}
+              sessionId={sessionId}
+              turnInFlight={activeSession?.turnInFlight ?? false}
+              flowRunOpen={flowRunOpen}
             />
           </div>
         )}

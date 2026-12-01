@@ -69,6 +69,7 @@ function simulate(ordered: readonly Edit[]): Simulation {
       before,
       after,
       order,
+      beforeExact: false,
     });
     disk.set(edit.path, edit.text);
   }

@@ -66,6 +66,7 @@ export interface V2PermissionStep {
   readonly id: string;
   readonly action: string;
   readonly resources: readonly string[];
+  readonly metadata?: Json;
   readonly callId?: string;
   readonly sessionId?: string;
 }
@@ -318,6 +319,7 @@ function permissionEvent(
     sessionID: step.sessionId ?? OPENCODE_SESSION_ID,
     action: step.action,
     resources: step.resources,
+    ...(step.metadata === undefined ? {} : { metadata: step.metadata }),
     source: { type: "tool", id: step.callId ?? `call_${step.id}` },
   });
 }

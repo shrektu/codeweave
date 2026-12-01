@@ -22,6 +22,7 @@ export type FileDiff =
       readonly path: string;
       readonly change: FileChange;
       readonly patch: string;
+      readonly oldSideVerified?: true | undefined;
     }
   | {
       readonly path: string;
@@ -92,6 +93,7 @@ export type AgentEvent =
       readonly kind: string;
       readonly rawInput?: unknown;
       readonly locations: readonly string[];
+      readonly proposedDiffs?: readonly FileDiff[];
       readonly options: readonly PermissionOption[];
     }
   | {

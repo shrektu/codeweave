@@ -41,6 +41,7 @@ function planPermission(
     title: "Exit plan mode",
     plan: `## Plan\n\n- ${PLAN_TEXT}`,
     seq: 0,
+    proposedDiffs: [],
     options: [
       { optionId: "opt-reject", name: "Keep planning", kind: "reject_once" },
     ],

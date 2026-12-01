@@ -13,6 +13,7 @@ export function fakeSessions(
     start: () => Promise.reject(new Error("not available in this test")),
     prompt: () => Promise.reject(new Error("not available in this test")),
     compact: () => Promise.reject(new Error("not available in this test")),
+    queuePromptNote: () => undefined,
     stop: () => Promise.resolve(),
     answerPermission: () => undefined,
     answerAllowOnce: () => undefined,

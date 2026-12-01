@@ -1,8 +1,13 @@
 import { applyPatch } from "diff";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { DIFF_MAX_PATCH_CHARS } from "./constants";
-import { computeFileDiff, computePositionedFileDiff } from "./fileDiff";
+import {
+  computeFileDiff,
+  computePositionedFileDiff,
+  strippedDiffOf,
+  stripDiffHeaders,
+} from "./fileDiff";
 import { type FileSnapshot } from "./fileSnapshot";
 
 const PATH = "src/app.ts";
@@ -242,5 +247,57 @@ it("positioned_diff_keeps_old_start_for_split_snippet", () => {
       "-old",
       "+new",
     ].join("\n"),
+  });
+});
+
+describe("diff headers of a proposed change", () => {
+  it("strip_diff_headers_drops_index_and_file_lines", () => {
+    expect(
+      stripDiffHeaders(
+        [
+          "Index: src/app.ts",
+          "===================================================================",
+          "--- src/app.ts",
+          "+++ src/app.ts",
+          "@@ -1,1 +1,1 @@",
+          "-old",
+          "+new",
+        ].join("\n"),
+      ),
+    ).toEqual(["@@ -1,1 +1,1 @@", "-old", "+new"].join("\n"));
+  });
+
+  it("strip_diff_headers_keeps_a_patch_without_headers", () => {
+    expect(stripDiffHeaders("@@ -1 +1 @@\n-old\n+new")).toEqual(
+      "@@ -1 +1 @@\n-old\n+new",
+    );
+  });
+
+  it("proposed_diff_too_large_is_omitted", () => {
+    const patch = ["@@ -1 +1 @@", "+".repeat(DIFF_MAX_PATCH_CHARS + 1)].join(
+      "\n",
+    );
+
+    expect(strippedDiffOf(PATH, "modified", patch)).toEqual({
+      path: PATH,
+      change: "modified",
+      omitted: "too_large",
+    });
+  });
+
+  it("proposed_diff_carries_the_stripped_hunks", () => {
+    expect(
+      strippedDiffOf(
+        PATH,
+        "modified",
+        ["--- a/app.ts", "+++ b/app.ts", "@@ -1 +1 @@", "-old", "+new"].join(
+          "\n",
+        ),
+      ),
+    ).toEqual({
+      path: PATH,
+      change: "modified",
+      patch: "@@ -1 +1 @@\n-old\n+new",
+    });
   });
 });

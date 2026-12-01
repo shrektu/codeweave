@@ -11,6 +11,8 @@ export function fakeCheckpointStore(
   return {
     record: () => Promise.resolve(),
     entries: () => Promise.resolve<readonly CheckpointEntry[]>([]),
+    positionedEntries: () => Promise.resolve([]),
+    readBlob: () => Promise.resolve(null),
     plan: (sessionId, promptSeq) =>
       Promise.resolve<RestorePlanView>({ sessionId, promptSeq, files: [] }),
     restore: () =>

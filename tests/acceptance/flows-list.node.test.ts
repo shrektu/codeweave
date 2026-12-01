@@ -374,6 +374,10 @@ it("flows_list_handler_delegates_to_listFlows", async () => {
       observeRun: () => undefined,
       forget: () => undefined,
       views: () => [],
+      markReverted: () => undefined,
+      clearReverted: () => undefined,
+      setPositionedDiff: () => undefined,
+      isWholeReverted: () => false,
     },
   });
 

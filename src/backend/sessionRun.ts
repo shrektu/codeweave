@@ -75,6 +75,7 @@ import { PROCESS_EXITED_MESSAGE, SESSION_CLOSED_MESSAGE } from "./constants";
 import { ProbeStillRunningError } from "./limitProbe";
 import type { LeaseMode } from "./locks";
 import type { StopResult } from "./process/container";
+import { PREAMBLE_SEPARATOR, PromptNotes } from "./promptNotes";
 import type { SessionServiceDeps, ResumeSeed } from "./session";
 import {
   allowOnceOptionId,
@@ -113,7 +114,6 @@ const INACTIVE_PHASES: readonly RotationPhase["phase"][] = [
   "failed",
 ];
 const NEEDS_LOGIN: AccountRuntime = { status: "needs_login" };
-const PREAMBLE_SEPARATOR = "\n\n";
 const TOOL_TOKEN_LABEL = "flow tool token";
 const COMPACT_PROMPT_TEXT = "/compact";
 
@@ -198,6 +198,7 @@ export class SessionRun {
   private claiming = false;
   private compacting = false;
   private compactionHandoff: string | null = null;
+  private readonly notes = new PromptNotes();
   private failure: string | null = null;
   private closed = false;
   private readonly runProfile: RunProfile;
@@ -465,12 +466,14 @@ export class SessionRun {
   }
 
   private promptPrefix(): string | null {
-    if (this.compactionHandoff !== null) {
-      return this.compactionHandoff;
-    }
-    return this.resumeContext === null || this.current?.resumed === true
-      ? null
-      : this.resumeContext;
+    const resumed = this.current?.resumed === true;
+    const base =
+      this.compactionHandoff ?? (resumed ? null : this.resumeContext);
+    return this.notes.prefix(base);
+  }
+
+  queuePromptNote(note: string): void {
+    this.notes.add(note);
   }
 
   private busyError(): IpcError {
@@ -807,6 +810,7 @@ export class SessionRun {
           model,
           ...(images.length === 0 ? {} : { images }),
         });
+        this.notes.settle(this.state.lastTurn?.kind === "failed");
         this.resumeContext = null;
         this.compactionHandoff = null;
       }

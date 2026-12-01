@@ -858,6 +858,7 @@ it("old_index_without_entry_patch_still_parses", async () => {
   expect(entries[0]?.change).toBeUndefined();
   expect(entries[0]?.patch).toBeUndefined();
   expect(entries[0]?.lateReadOf).toBeUndefined();
+  expect(entries[0]?.beforeExact).toBe(false);
 });
 
 it("late_after_read_corrected_blobs_survive_garbage_collection", async () => {
@@ -1305,4 +1306,141 @@ it("an unreadable edited file does not crash the backend", async () => {
   } finally {
     process.off("unhandledRejection", unhandled);
   }
+});
+
+it("entry_records_an_exact_before_for_a_whole_file_edit", async () => {
+  const a = join(work, "a.txt");
+  const before = "one\ntwo\n";
+  const after = "one\nTWO\n";
+  await writeText(a, after);
+  await recordEdit(store, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: { ...diffOf(a, before, after), oldSideVerified: true },
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeExact).toBe(true);
+  const beforeRef = entries[0]?.before;
+  expect(
+    beforeRef === undefined
+      ? null
+      : await store.readBlob(SESSION_ID, beforeRef),
+  ).toBe(before);
+});
+
+it("entry_marks_an_unmatched_patch_as_inexact", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "zzz\n");
+  await recordEdit(store, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: {
+      path: a,
+      change: FileChange.modified,
+      patch: "@@ -1,1 +1,1 @@\n-v0\n+v1",
+    },
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeExact).toBe(false);
+});
+
+it("positioned_entries_skip_inexact_edits", async () => {
+  const a = join(work, "a.txt");
+  const after = "one\nTWO\n";
+  await writeText(a, after);
+  await recordEdit(store, {
+    editKey: "exact",
+    promptSeq: 1,
+    diff: { ...diffOf(a, "one\ntwo\n", after), oldSideVerified: true },
+  });
+  await writeText(a, "other\n");
+  await recordEdit(store, {
+    editKey: "inexact",
+    promptSeq: 2,
+    diff: {
+      path: a,
+      change: FileChange.modified,
+      patch: "@@ -1,1 +1,1 @@\n-v9\n+nope",
+    },
+  });
+
+  const positioned = await store.positionedEntries(SESSION_ID);
+  expect(positioned.map((entry) => entry.editKey)).toEqual(["exact"]);
+});
+
+it("created_diff_after_present_entry_is_inexact", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "v1\n");
+  await recordEdit(store, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, "v0\n", "v1\n"),
+  });
+  await writeText(a, "created\n");
+  await recordEdit(store, {
+    editKey: "e-2",
+    promptSeq: 2,
+    diff: diffOf(a, null, "created\n"),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[1]?.beforeExact).toBe(false);
+});
+
+it("created_diff_without_prior_entry_is_inexact", async () => {
+  const a = join(work, "new.txt");
+  await writeText(a, "created\n");
+  await recordEdit(store, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, null, "created\n"),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeExact).toBe(false);
+});
+
+it("codex_verified_modified_diff_is_exact", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "one\nTWO\n");
+  await recordEdit(store, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: {
+      ...diffOf(a, "one\ntwo\n", "one\nTWO\n"),
+      oldSideVerified: true,
+    },
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeExact).toBe(true);
+});
+
+it("late_read_correction_never_raises_exactness", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "v1\n");
+  await recordEdit(store, {
+    editKey: "e-0",
+    promptSeq: 0,
+    diff: diffOf(a, "v0\n", "v1\n"),
+  });
+  await recordEdit(store, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, null, "v1\n"),
+  });
+  await writeText(a, "v2\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-2",
+    promptSeq: 2,
+    diff: diffOf(a, "v1\n", "v2\n"),
+    after: readStampedSnapshot(a),
+    lateReadOf: "e-1",
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  const first = entries.find((entry) => entry.editKey === "e-1");
+  expect(first?.beforeExact).toBe(false);
 });
