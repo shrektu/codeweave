@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   TaskStatus,
   sameEntries,
+  taskProgress,
   taskStatusOf,
   type TaskEntry,
 } from "./taskList";
@@ -46,6 +47,27 @@ describe("sameEntries", () => {
 
   it("detects a different length", () => {
     expect(sameEntries(ENTRIES, ENTRIES.slice(0, 1))).toBe(false);
+  });
+});
+
+describe("taskProgress", () => {
+  it("counts the completed entries against the total", () => {
+    expect(taskProgress(ENTRIES)).toEqual({ done: 1, total: 2 });
+  });
+
+  it("counts an empty list as nothing done", () => {
+    expect(taskProgress([])).toEqual({ done: 0, total: 0 });
+  });
+
+  it("counts only completed entries", () => {
+    expect(
+      taskProgress([
+        { content: "One", status: TaskStatus.completed },
+        { content: "Two", status: TaskStatus.inProgress },
+        { content: "Three", status: TaskStatus.pending },
+        { content: "Four", status: TaskStatus.cancelled },
+      ]),
+    ).toEqual({ done: 1, total: 4 });
   });
 });
 

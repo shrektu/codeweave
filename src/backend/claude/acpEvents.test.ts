@@ -903,3 +903,29 @@ describe("mapSessionUpdate plan", () => {
     expect(events).toEqual([{ type: "task_list", entries: [] }]);
   });
 });
+
+describe("mapSessionUpdate plan in progress", () => {
+  it("maps_in_progress_plan_entries_with_the_text_the_agent_sends", () => {
+    const events = mapSessionUpdate({
+      sessionUpdate: "plan",
+      entries: [
+        {
+          content: "Writing the parser",
+          status: "in_progress",
+          priority: "medium",
+        },
+        { content: "Write the parser", status: "pending", priority: "low" },
+      ],
+    });
+
+    expect(events).toEqual([
+      {
+        type: "task_list",
+        entries: [
+          { content: "Writing the parser", status: "in_progress" },
+          { content: "Write the parser", status: "pending" },
+        ],
+      },
+    ]);
+  });
+});

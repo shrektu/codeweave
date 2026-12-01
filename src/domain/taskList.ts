@@ -18,6 +18,19 @@ export interface TaskListSnapshot {
   readonly entries: readonly TaskEntry[];
 }
 
+export interface TaskProgress {
+  readonly done: number;
+  readonly total: number;
+}
+
+export function taskProgress(entries: readonly TaskEntry[]): TaskProgress {
+  return {
+    done: entries.filter((entry) => entry.status === TaskStatus.completed)
+      .length,
+    total: entries.length,
+  };
+}
+
 export const PROVIDER_TASK_LIST: Readonly<Record<ProviderId, boolean>> = {
   [ProviderId.claude]: true,
   [ProviderId.codex]: true,
