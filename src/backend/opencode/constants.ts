@@ -22,7 +22,10 @@ export const OpencodeEventType = {
   messageUpdated: "message.updated",
   sessionCreated: "session.created",
   sessionUpdated: "session.updated",
+  todoUpdated: "todo.updated",
 } as const;
+
+export const OPENCODE_TODOWRITE_TOOL = "todowrite";
 
 export const OpencodeRole = {
   user: "user",

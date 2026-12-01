@@ -46,6 +46,7 @@ export interface OpencodeV2SessionConfig {
   readonly model: string;
   readonly update: typeof UPDATE_DISABLED;
   readonly share: typeof SHARE_DISABLED;
+  readonly experimental: { readonly todo: true };
   readonly agents: { readonly title: { readonly model: string } };
   readonly permissions: readonly OpencodeV2Rule[];
   readonly policies: readonly OpencodeV2Rule[];
@@ -130,6 +131,7 @@ export function buildV2SessionConfig(
     model: qualified,
     update: UPDATE_DISABLED,
     share: SHARE_DISABLED,
+    experimental: { todo: true },
     agents: { title: { model: qualified } },
     permissions: ASKED_ACTIONS.map((action) => ({
       action,

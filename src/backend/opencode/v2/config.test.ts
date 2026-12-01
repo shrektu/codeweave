@@ -49,6 +49,12 @@ describe("buildV2CatalogConfig", () => {
       },
     });
   });
+
+  it("keeps catalog config without experimental todo", () => {
+    expect(buildV2CatalogConfig(KEY_FILE, ["groq"])).not.toHaveProperty(
+      "experimental",
+    );
+  });
 });
 
 describe("buildV2SessionConfig", () => {
@@ -59,6 +65,7 @@ describe("buildV2SessionConfig", () => {
       model: "groq/llama-3.3-70b",
       update: "disable",
       share: "disabled",
+      experimental: { todo: true },
       agents: { title: { model: "groq/llama-3.3-70b" } },
       permissions: ASKED,
       policies: [
@@ -67,6 +74,15 @@ describe("buildV2SessionConfig", () => {
       ],
       providers: { groq: { settings: { apiKey: `{file:${KEY_FILE}}` } } },
     });
+  });
+
+  it("enables_the_experimental_todo_tool", () => {
+    const config = buildV2SessionConfig({
+      credentials: CONSOLE,
+      keyFilePath: null,
+    });
+
+    expect(config.experimental).toEqual({ todo: true });
   });
 
   it("custom_provider_config_declares_package_base_url_and_models", () => {

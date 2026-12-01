@@ -265,6 +265,78 @@ describe("tool parts", () => {
       },
     ]);
   });
+
+  it("todowrite_has_no_tool_card", () => {
+    expect(
+      mapAll([
+        toolPart("todowrite", {
+          status: "pending",
+          input: { todos: TODO_PAYLOAD },
+        }),
+        toolPart("todowrite", {
+          status: "completed",
+          input: { todos: TODO_PAYLOAD },
+        }),
+      ]),
+    ).toEqual([]);
+  });
+});
+
+const TODO_PAYLOAD = [
+  { content: "Read the code", status: "completed", priority: "high" },
+  { content: "Write the change", status: "in_progress", priority: "medium" },
+  { content: "Drop the draft", status: "cancelled", priority: "low" },
+  { content: "   ", status: "pending", priority: "low" },
+  { content: "Unknown state", status: "blocked", priority: "low" },
+];
+
+const TODO_ENTRIES = [
+  { content: "Read the code", status: "completed" },
+  { content: "Write the change", status: "in_progress" },
+  { content: "Drop the draft", status: "cancelled" },
+  { content: "Unknown state", status: "pending" },
+];
+
+function mappedTodos(
+  mapper: ReturnType<typeof createEventMapper>,
+  sessionID: string,
+  todos: unknown,
+): AgentEvent[] {
+  const event = parseOpencodeEvent({
+    type: "todo.updated",
+    properties: { sessionID, todos },
+  });
+  return event === null ? [] : mapper.map(event);
+}
+
+describe("todo.updated", () => {
+  it("maps_the_list_of_the_own_session", () => {
+    expect(
+      mappedTodos(createEventMapper(SESSION, CWD), SESSION, TODO_PAYLOAD),
+    ).toEqual([{ type: "task_list", entries: TODO_ENTRIES }]);
+  });
+
+  it("ignores todo.updated for a child session", () => {
+    const mapper = createEventMapper(SESSION, CWD);
+    mapper.map(sessionCreated(CHILD, SESSION));
+
+    expect(mappedTodos(mapper, CHILD, TODO_PAYLOAD)).toEqual([]);
+  });
+
+  it("ignores a malformed todo.updated payload", () => {
+    const payloads: readonly unknown[] = [
+      {},
+      { sessionID: SESSION },
+      { sessionID: SESSION, todos: "nope" },
+      { sessionID: SESSION, todos: [{ content: 1, status: "pending" }] },
+    ];
+
+    payloads.forEach((properties) => {
+      expect(
+        parseOpencodeEvent({ type: "todo.updated", properties }),
+      ).toBeNull();
+    });
+  });
 });
 
 describe("tool part lifecycle", () => {

@@ -6,6 +6,7 @@ import {
   OpencodeStatusType,
   OpencodeToolStatus,
 } from "./constants";
+import { OpencodeTodoSchema } from "./todos";
 
 export const SessionResponseSchema = z.looseObject({ id: z.string() });
 
@@ -159,6 +160,14 @@ export const SessionInfoSchema = z.looseObject({
 });
 export type SessionInfo = z.infer<typeof SessionInfoSchema>;
 
+const TodoUpdatedSchema = z.looseObject({
+  type: z.literal(OpencodeEventType.todoUpdated),
+  properties: z.looseObject({
+    sessionID: z.string(),
+    todos: z.array(OpencodeTodoSchema),
+  }),
+});
+
 const SessionLifecycleSchema = z.looseObject({
   type: z.literal([
     OpencodeEventType.sessionCreated,
@@ -176,6 +185,7 @@ export const OpencodeEventSchema = z.discriminatedUnion("type", [
   SessionStatusSchema,
   SessionIdleSchema,
   SessionErrorSchema,
+  TodoUpdatedSchema,
 ]);
 export type OpencodeEvent = z.infer<typeof OpencodeEventSchema>;
 

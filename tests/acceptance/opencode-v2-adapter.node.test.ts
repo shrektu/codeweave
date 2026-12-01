@@ -155,6 +155,7 @@ it("starts_a_2x_server_with_the_2x_launch_and_config", async () => {
     model: `${PROVIDER}/${MODEL}`,
     update: "disable",
     share: "disabled",
+    experimental: { todo: true },
     agents: { title: { model: `${PROVIDER}/${MODEL}` } },
     permissions: ASKED_ACTIONS.map((action) => ({
       action,
