@@ -9,6 +9,10 @@ import {
 } from "@playwright/test";
 
 import { PermissionProfile } from "../../src/domain/types";
+import {
+  ENABLE_TOOL_SEARCH_ENV,
+  FLAG_DISABLED,
+} from "../../src/backend/constants";
 import { TASK_LIST_STRINGS } from "../../src/renderer/components/taskListStrings";
 import {
   MockScenario,
@@ -58,7 +62,10 @@ async function launchApp(
     env: {
       ...process.env,
       [USER_DATA_DIR_ENV]: userData,
-      [TEST_AGENT_ENV_VAR]: JSON.stringify(rotationAgentEnv(mockUrl)),
+      [TEST_AGENT_ENV_VAR]: JSON.stringify({
+        ...rotationAgentEnv(mockUrl),
+        [ENABLE_TOOL_SEARCH_ENV]: FLAG_DISABLED,
+      }),
     },
   });
   await app.evaluate(

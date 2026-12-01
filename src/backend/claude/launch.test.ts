@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { ENABLE_TOOL_SEARCH_ENV, FLAG_DISABLED } from "../constants";
 import {
   buildClaudeLaunch,
   locateClaudeAcpEntry,
@@ -77,6 +78,17 @@ describe("buildClaudeLaunch", () => {
       PATH: "/usr/bin",
       ELECTRON_RUN_AS_NODE: "1",
     });
+  });
+
+  it("passes_test_agent_env_to_claude_launch", () => {
+    const launch = buildClaudeLaunch({
+      execPath: "/opt/app/codeweave",
+      adapterEntry: "/opt/app/acp/dist/index.js",
+      env: { PATH: "/usr/bin", [ENABLE_TOOL_SEARCH_ENV]: FLAG_DISABLED },
+      toolsEnabled: false,
+    });
+
+    expect(launch.env[ENABLE_TOOL_SEARCH_ENV]).toBe(FLAG_DISABLED);
   });
 
   it("launcher_child_does_not_inherit_electron_run_as_node", async () => {
