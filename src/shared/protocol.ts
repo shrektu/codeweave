@@ -43,18 +43,23 @@ import {
   FlowRefSchema,
   FlowRunViewSchema,
   FlowsListSchema,
+  MergeOutcomeViewSchema,
   ModelCatalogSchema,
+  PublishResultViewSchema,
+  RepoInfoViewSchema,
   RestorePlanViewSchema,
   RewindResultViewSchema,
   SessionEditsViewSchema,
   SessionHistoryEntrySchema,
   SessionViewSchema,
+  SessionWorktreeViewSchema,
   SettingsViewSchema,
   SlashCommandsListSchema,
   SnapshotSchema,
   StoredSessionSchema,
   SwitchLogEntryViewSchema,
   TerminalViewSchema,
+  WorktreeStatusViewSchema,
 } from "./views";
 
 export const PROJECT_FOLDER_REQUIRED_MESSAGE =
@@ -116,6 +121,7 @@ const TerminalRowsSchema = z
   .min(TERMINAL_MIN_ROWS)
   .max(TERMINAL_MAX_ROWS);
 const TerminalIdParamsSchema = z.strictObject({ id: NonEmptyString });
+const WorktreePathParamsSchema = z.strictObject({ path: NonEmptyString });
 const OkResultSchema = z.strictObject({ ok: z.literal(true) });
 
 const ModelChoiceSchema = z.strictObject({
@@ -155,6 +161,7 @@ export const ParamsSchemas = {
     model: ModelChoiceSchema.optional(),
     taskClass: TaskClassSchema.optional(),
     orchestrate: z.boolean().optional(),
+    worktree: z.strictObject({ baseBranch: NonEmptyString }).optional(),
   }),
   "session/prompt": z.strictObject({
     sessionId: NonEmptyString,
@@ -364,6 +371,17 @@ export const ParamsSchemas = {
   }),
   "terminal/detach": TerminalIdParamsSchema,
   "terminal/close": TerminalIdParamsSchema,
+  "git/repoInfo": z.strictObject({ cwd: NonEmptyString }),
+  "worktree/info": z.strictObject({ cwd: NonEmptyString }),
+  "worktree/status": WorktreePathParamsSchema,
+  "worktree/remove": z.strictObject({
+    path: NonEmptyString,
+    discard: z.boolean(),
+  }),
+  "worktree/merge": WorktreePathParamsSchema,
+  "worktree/finishMerge": WorktreePathParamsSchema,
+  "worktree/abortMerge": WorktreePathParamsSchema,
+  "worktree/publish": WorktreePathParamsSchema,
 } as const;
 
 export type RequestMethod = keyof typeof ParamsSchemas;
@@ -435,6 +453,14 @@ export const RequestSchema = z.discriminatedUnion("method", [
   requestSchema("terminal/ack"),
   requestSchema("terminal/detach"),
   requestSchema("terminal/close"),
+  requestSchema("git/repoInfo"),
+  requestSchema("worktree/info"),
+  requestSchema("worktree/status"),
+  requestSchema("worktree/remove"),
+  requestSchema("worktree/merge"),
+  requestSchema("worktree/finishMerge"),
+  requestSchema("worktree/abortMerge"),
+  requestSchema("worktree/publish"),
 ]);
 export type IpcRequest = z.infer<typeof RequestSchema>;
 
@@ -508,6 +534,14 @@ const resultSchemaDefinitions = {
   "terminal/ack": OkResultSchema,
   "terminal/detach": OkResultSchema,
   "terminal/close": z.strictObject({ closed: z.boolean() }),
+  "git/repoInfo": RepoInfoViewSchema.nullable(),
+  "worktree/info": SessionWorktreeViewSchema.nullable(),
+  "worktree/status": WorktreeStatusViewSchema,
+  "worktree/remove": z.strictObject({ removed: z.literal(true) }),
+  "worktree/merge": MergeOutcomeViewSchema,
+  "worktree/finishMerge": MergeOutcomeViewSchema,
+  "worktree/abortMerge": OkResultSchema,
+  "worktree/publish": PublishResultViewSchema,
 } as const;
 
 export type ResultMap = {

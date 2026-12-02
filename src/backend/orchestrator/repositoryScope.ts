@@ -12,7 +12,7 @@ import {
 } from "../../domain/permissionRules";
 import type { WorktreeState } from "../../domain/types";
 import { IpcError, IpcErrorCode } from "../../shared/protocol";
-import { isLinkEntry } from "../flowWorktrees";
+import { isUnsafeWorktreeDestination } from "../flowWorktrees";
 import { realLocation, realPermissionContext } from "../permissionScope";
 
 import {
@@ -118,11 +118,13 @@ class SessionRepositoryScope implements RepositoryScope {
     const { platform } = this.deps;
     const ctx = await this.context();
     const real = await this.realPath(worktreesDir);
-    if (
-      (await isLinkEntry(worktreesDir)) ||
-      isProtectedPath(real, ctx.protectedPaths, platform) ||
-      isProtectedPath(worktreesDir, ctx.protectedPaths, platform)
-    ) {
+    const unsafe = await isUnsafeWorktreeDestination({
+      worktreesDir,
+      realWorktreesDir: real,
+      protectedPaths: ctx.protectedPaths,
+      platform,
+    });
+    if (unsafe) {
       throw validation(WORKTREE_DESTINATION_MESSAGE);
     }
   }

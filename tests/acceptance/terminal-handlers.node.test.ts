@@ -14,6 +14,7 @@ import {
   fakeProbes,
   fakeSessionHistory,
   fakeSessionPool,
+  fakeSessionWorktrees,
   fakeSessions,
   fakeTerminals,
 } from "../fakes/fakeSessions";
@@ -75,6 +76,7 @@ async function handlersFor(
     ...fakeSecrets(userData),
     userData,
     homeDir: tmpdir(),
+    worktrees: fakeSessionWorktrees(),
     broadcast: vi.fn(),
     history: fakeSessionHistory(),
     checkpoints: fakeCheckpointStore(),

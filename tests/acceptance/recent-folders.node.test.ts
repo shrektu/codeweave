@@ -15,6 +15,7 @@ import {
   fakeProbes,
   fakeSessionHistory,
   fakeSessionPool,
+  fakeSessionWorktrees,
   fakeSessions,
   fakeTerminals,
 } from "../fakes/fakeSessions";
@@ -76,6 +77,7 @@ async function rig(): Promise<{
     ...fakeSecrets(userData),
     userData,
     homeDir: userData,
+    worktrees: fakeSessionWorktrees(),
     broadcast,
     history: fakeSessionHistory(),
     checkpoints: fakeCheckpointStore(),

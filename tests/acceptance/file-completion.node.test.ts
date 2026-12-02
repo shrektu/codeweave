@@ -33,6 +33,7 @@ import {
   fakeProbes,
   fakeSessionHistory,
   fakeSessionPool,
+  fakeSessionWorktrees,
   fakeTerminals,
 } from "../fakes/fakeSessions";
 import { fakeOrchestrator } from "../fakes/fakeOrchestrator";
@@ -115,6 +116,7 @@ async function handlersFor(
     attachments: fakeAttachmentStore(),
     files,
     commands: fakeSlashCommands(),
+    worktrees: fakeSessionWorktrees(),
     inspectWorktree: (dir) => Promise.resolve({ isRepo: false, cwd: dir }),
     flowRuns: fakeFlowRuns(),
     orchestrator: fakeOrchestrator(),

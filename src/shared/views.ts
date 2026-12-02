@@ -28,12 +28,14 @@ import {
   FlowPlacement,
   FlowRunOrigin,
   LimitAvailability,
+  MergeStatus,
   PermissionProfile,
   ProviderId,
   SlashCommandKind,
   SwitchReason,
   TerminalStatus,
   UpdateChannel,
+  type MergeOutcome,
 } from "../domain/types";
 
 import { SWITCH_LOG_SNAPSHOT_LIMIT } from "./constants";
@@ -389,6 +391,53 @@ export const NativeSessionRefSchema = z.strictObject({
   nativeSessionId: z.string(),
 });
 export type NativeSessionRef = z.infer<typeof NativeSessionRefSchema>;
+
+export const SessionWorktreeViewSchema = z.strictObject({
+  path: NonEmptyString,
+  branch: NonEmptyString,
+  baseBranch: NonEmptyString,
+  baseCommit: NonEmptyString,
+  projectRoot: NonEmptyString,
+  createdAt: z.int(),
+  safetyRef: NonEmptyString,
+});
+export type SessionWorktreeView = z.infer<typeof SessionWorktreeViewSchema>;
+
+export const RepoInfoViewSchema = z.strictObject({
+  root: NonEmptyString,
+  currentBranch: z.string().nullable(),
+  branches: z.array(z.string()),
+});
+export type RepoInfoView = z.infer<typeof RepoInfoViewSchema>;
+
+export const WorktreeStatusViewSchema = z.strictObject({
+  worktree: SessionWorktreeViewSchema,
+  dirtyFiles: z.array(z.string()),
+  unmergedCommits: z.array(z.string()),
+  liveSessionIds: z.array(z.string()),
+  ghAvailable: z.boolean(),
+});
+export type WorktreeStatusView = z.infer<typeof WorktreeStatusViewSchema>;
+
+export const MergeOutcomeViewSchema: z.ZodType<MergeOutcome> =
+  z.discriminatedUnion("status", [
+    z.strictObject({
+      status: z.literal(MergeStatus.merged),
+      commit: z.string(),
+    }),
+    z.strictObject({
+      status: z.literal(MergeStatus.conflict),
+      files: z.array(z.string()),
+    }),
+  ]);
+export type MergeOutcomeView = z.infer<typeof MergeOutcomeViewSchema>;
+
+export const PublishResultViewSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("pullRequest"), url: z.string() }),
+  z.strictObject({ kind: z.literal("compare"), url: z.string() }),
+  z.strictObject({ kind: z.literal("pushed") }),
+]);
+export type PublishResultView = z.infer<typeof PublishResultViewSchema>;
 
 export const StoredSessionSchema = z.strictObject({
   version: z.int(),

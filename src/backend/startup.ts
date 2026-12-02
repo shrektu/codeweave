@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 
 import { API_PROVIDERS, ApiAuth } from "../domain/apiProviders";
 import type { RotationPorts } from "../domain/rotation";
@@ -48,11 +49,14 @@ import {
   CHECKPOINTS_DIR,
   CODEX_BINARY,
   CONTAINER_UNAVAILABLE_MESSAGE,
+  GH_BINARY,
   GIT_BINARY,
   PROBE_RUN_ID_PREFIX,
   PROBE_TIMEOUT_MS,
   SESSIONS_DIR,
+  SESSION_WORKTREES_FILE,
   SETTINGS_FILE,
+  WORKTREE_DESTINATION_MESSAGE,
 } from "./constants";
 import { createAttachmentStore } from "./attachmentStore";
 import { createCheckpointRecorder } from "./checkpointRecorder";
@@ -66,7 +70,10 @@ import { createFileCompletion } from "./fileCompletion";
 import { listFlows } from "./flows";
 import { createFlowRunService, type FlowRunService } from "./flowRuns";
 import type { FlowToolServer } from "./flowTools/server";
-import { createFlowWorktrees } from "./flowWorktrees";
+import {
+  createFlowWorktrees,
+  isUnsafeWorktreeDestination,
+} from "./flowWorktrees";
 import { createHandlers } from "./handlers";
 import { resolveSessionFolder } from "./workspace";
 import { recordInstance } from "./instance";
@@ -111,6 +118,7 @@ import {
   type ProcessContainer,
 } from "./process/container";
 import { protectedPaths } from "./protectedPaths";
+import { realLocation } from "./permissionScope";
 import { createProviderAdapter } from "./providerAdapter";
 import { createKeyStore, type KeyStore } from "./secrets/keyStore";
 import { createSecretSource } from "./secrets/source";
@@ -118,6 +126,11 @@ import type { SecretVault } from "./secrets/vault";
 import type { ContainerStatus } from "./session";
 import { createSessionHistory } from "./sessionHistory";
 import { createSessionPool, type SessionPool } from "./sessionPool";
+import {
+  createSessionWorktrees,
+  isInsidePath,
+  type SessionWorktrees,
+} from "./sessionWorktrees";
 import {
   configuredExecutable,
   toUpdaterConfigMessage,
@@ -158,6 +171,7 @@ export interface BackendDeps {
   readonly resolveLockKey?: LockKeyResolver;
   readonly postUpdaterConfig?: PostUpdaterConfig;
   readonly startToolServer?: () => Promise<FlowToolServer>;
+  readonly resolveGh?: () => string | null;
 }
 
 export interface Backend {
@@ -601,6 +615,20 @@ function notFoundMessage(
     : `The ${spec.cliName} CLI was not found at "${configured}". Correct Settings → ${label}, or clear it so Codeweave searches PATH again.`;
 }
 
+function findExecutable(
+  name: string,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): string | null {
+  return resolveExecutable(name, {
+    pathEnv: env.PATH ?? "",
+    pathExt: env.PATHEXT,
+    platform,
+    isFile: (path) =>
+      statSync(path, { throwIfNoEntry: false })?.isFile() === true,
+  });
+}
+
 export function createExecutableResolver(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
@@ -613,13 +641,7 @@ export function createExecutableResolver(
         `Provider ${provider} is not supported`,
       );
     }
-    const found = resolveExecutable(configured ?? spec.binary, {
-      pathEnv: env.PATH ?? "",
-      pathExt: env.PATHEXT,
-      platform,
-      isFile: (path) =>
-        statSync(path, { throwIfNoEntry: false })?.isFile() === true,
-    });
+    const found = findExecutable(configured ?? spec.binary, env, platform);
     if (found === null) {
       throw new IpcError(
         IpcErrorCode.UNAVAILABLE,
@@ -628,6 +650,13 @@ export function createExecutableResolver(
     }
     return found;
   };
+}
+
+export function createGhResolver(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): () => string | null {
+  return () => findExecutable(GH_BINARY, env, platform);
 }
 
 export function createBackendRegistry(backend: Backend): ConnectionRegistry {
@@ -769,6 +798,8 @@ export async function startBackend(deps: BackendDeps): Promise<Backend> {
     },
   });
   const terminals = createTerminals(deps, container, store, lockKeyResolver);
+  const resolveGh =
+    deps.resolveGh ?? createGhResolver(deps.parentEnv, deps.platform);
   const definitionRoots = createDefinitionRoots({ store, userData });
   const commands = createSlashCommandLibrary({
     definitionRoots,
@@ -786,10 +817,17 @@ export async function startBackend(deps: BackendDeps): Promise<Backend> {
     newRunId: deps.newRunId,
   });
   flowRunsRef = flowRuns;
+  let sessionWorktreesRef: SessionWorktrees | null = null;
+  const flowWorktrees = createFlowWorktrees({
+    exec: execText,
+    beforePrune: async () => {
+      await sessionWorktreesRef?.protectHeads();
+    },
+  });
   const orchestrator = createOrchestratorService({
     sessions,
     flowRuns,
-    flowWorktrees: createFlowWorktrees({ exec: execText }),
+    flowWorktrees,
     listFlows: listProjectFlows,
     newRunId: deps.newRunId,
     inspectWorktree: deps.inspectWorktree,
@@ -802,6 +840,48 @@ export async function startBackend(deps: BackendDeps): Promise<Backend> {
       ? {}
       : { startToolServer: deps.startToolServer }),
   });
+  const sessionWorktrees = createSessionWorktrees({
+    flowWorktrees,
+    exec: execText,
+    file: join(userData, SESSION_WORKTREES_FILE),
+    newId: () => randomUUID(),
+    now: () => deps.now(),
+    resolveGh,
+    liveSessionCwds: () =>
+      sessions
+        .mainViews()
+        .filter((view) => sessions.main(view.id)?.isLive() === true)
+        .map((view) => ({ id: view.id, cwd: view.cwd })),
+    guard: async (worktreesDir) => {
+      const [realWorktreesDir, protectedList] = await Promise.all([
+        realLocation(worktreesDir),
+        protectedPathsNow(),
+      ]);
+      const unsafe = await isUnsafeWorktreeDestination({
+        worktreesDir,
+        realWorktreesDir,
+        protectedPaths: protectedList,
+        platform: deps.platform,
+      });
+      if (unsafe) {
+        throw new IpcError(
+          IpcErrorCode.VALIDATION,
+          WORKTREE_DESTINATION_MESSAGE,
+        );
+      }
+    },
+    beforeRemove: async (worktreePath, projectRoot) => {
+      const cwd = terminals.view()?.cwd;
+      if (cwd === undefined || !isInsidePath(worktreePath, cwd)) {
+        return;
+      }
+      await terminals.retarget(projectRoot).catch((error: unknown) => {
+        console.error("terminal retarget failed", error);
+      });
+    },
+    delay: (ms) => wait(ms),
+  });
+  sessionWorktreesRef = sessionWorktrees;
   const handlers = createHandlers({
     store,
     keyStore,
@@ -824,6 +904,7 @@ export async function startBackend(deps: BackendDeps): Promise<Backend> {
     attachments,
     files,
     commands,
+    worktrees: sessionWorktrees,
   });
   await postStoredUpdaterConfig(store, postUpdaterConfig);
   probes.start();

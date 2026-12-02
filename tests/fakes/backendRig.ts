@@ -168,6 +168,7 @@ export interface BackendRigOptions {
     Record<string, readonly StopResult[]>
   >;
   readonly startToolServer?: BackendDeps["startToolServer"];
+  readonly resolveGh?: BackendDeps["resolveGh"];
 }
 
 export interface ProbeStats {
@@ -439,6 +440,9 @@ function rigDeps(
     ...(options.startToolServer === undefined
       ? {}
       : { startToolServer: options.startToolServer }),
+    ...(options.resolveGh === undefined
+      ? {}
+      : { resolveGh: options.resolveGh }),
     ...(options.catalogProbeTimeoutMs === undefined
       ? {}
       : { catalogProbeTimeoutMs: options.catalogProbeTimeoutMs }),

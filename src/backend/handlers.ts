@@ -16,6 +16,7 @@ import type { AttachmentStore } from "./attachmentStore";
 import type { CheckpointStore } from "./checkpointStore";
 import { FLOW_RUNNING_MESSAGE } from "./constants";
 import { createDefinitionRoots } from "./definitionLibrary";
+import { isDirectoryOrThrow } from "./directory";
 import { createEditRevertService } from "./editRevert";
 import type { EditedFilesTracker } from "./editedFiles";
 import type { FileCompletion } from "./fileCompletion";
@@ -33,6 +34,7 @@ import type { SecretVault } from "./secrets/vault";
 import type { ContainerStatus, SessionService, StartOptions } from "./session";
 import type { SessionPool } from "./sessionPool";
 import { buildResumeSeed, type SessionHistory } from "./sessionHistory";
+import type { SessionWorktrees } from "./sessionWorktrees";
 import {
   createSettingsService,
   type PostUpdaterConfig,
@@ -63,11 +65,16 @@ export interface HandlerDeps {
   attachments: AttachmentStore;
   files: FileCompletion;
   commands: SlashCommandLibrary;
+  worktrees: SessionWorktrees;
 }
 
 const SESSION_NOT_FOUND_MESSAGE = "Session not found";
+const SESSION_FOLDER_MISSING_PREFIX = "The session folder no longer exists: ";
 const RESUME_CONFLICT_MESSAGE = "The session is already open";
 const ARCHIVE_LIVE_MESSAGE = "Cannot archive a live session";
+const ORCHESTRATE_WORKTREE_MESSAGE =
+  "A worktree is not available with Orchestrate";
+const WORKTREE_FOLDER_MESSAGE = "A worktree needs a project folder";
 
 function requireMain(sessions: SessionPool, sessionId: string): SessionService {
   const service = sessions.main(sessionId);
@@ -120,6 +127,7 @@ export function createHandlers({
   attachments,
   files,
   commands,
+  worktrees,
 }: HandlerDeps): IpcHandlers {
   const accounts = createAccountsService({
     store,
@@ -181,6 +189,31 @@ export function createHandlers({
     terminals.retarget(cwd).catch((error: unknown) => {
       console.error("terminal retarget failed", error);
     });
+  const startInWorktree = async (
+    params: ParamsMap["session/start"],
+    baseBranch: string,
+  ): Promise<SessionView> => {
+    if (params.orchestrate === true) {
+      throw new IpcError(IpcErrorCode.VALIDATION, ORCHESTRATE_WORKTREE_MESSAGE);
+    }
+    if (params.cwd === undefined) {
+      throw new IpcError(IpcErrorCode.VALIDATION, WORKTREE_FOLDER_MESSAGE);
+    }
+    const record = await worktrees.create(params.cwd, baseBranch);
+    const plain = { ...params };
+    delete plain.worktree;
+    try {
+      return await startPlainMain(
+        { ...plain, cwd: record.path },
+        { explicitFolder: true },
+      );
+    } catch (error) {
+      await worktrees.discard(record).catch((discardError: unknown) => {
+        console.error("discarding the session worktree failed", discardError);
+      });
+      throw error;
+    }
+  };
   const permissionTarget = (
     sessionId: string | undefined,
     runId: string | undefined,
@@ -221,6 +254,12 @@ export function createHandlers({
     }
     if (sessions.main(sessionId) !== null) {
       throw new IpcError(IpcErrorCode.CONFLICT, RESUME_CONFLICT_MESSAGE);
+    }
+    if (!isDirectoryOrThrow(stored.cwd)) {
+      throw new IpcError(
+        IpcErrorCode.VALIDATION,
+        `${SESSION_FOLDER_MISSING_PREFIX}${stored.cwd}`,
+      );
     }
     if (flowRuns.hasOpenUserRuns()) {
       throw new IpcError(IpcErrorCode.CONFLICT, FLOW_RUNNING_MESSAGE);
@@ -289,10 +328,13 @@ export function createHandlers({
       if (flowRuns.hasOpenUserRuns()) {
         throw new IpcError(IpcErrorCode.CONFLICT, FLOW_RUNNING_MESSAGE);
       }
+      const request = params.worktree;
       const started =
-        params.orchestrate === true
-          ? orchestrator.start(params)
-          : startPlainMain(params);
+        request !== undefined
+          ? startInWorktree(params, request.baseBranch)
+          : params.orchestrate === true
+            ? orchestrator.start(params)
+            : startPlainMain(params);
       const view = await (params.cwd === undefined
         ? started
         : recorded(params.cwd, started));
@@ -431,5 +473,22 @@ export function createHandlers({
       return { ok: true };
     },
     "terminal/close": ({ id }) => terminals.close(id),
+    "git/repoInfo": ({ cwd }) => worktrees.repoInfo(cwd),
+    "worktree/info": ({ cwd }) => worktrees.info(cwd),
+    "worktree/status": ({ path: worktreePath }) =>
+      worktrees.status(worktreePath),
+    "worktree/remove": async ({ path: worktreePath, discard }) => {
+      await worktrees.remove(worktreePath, discard);
+      return { removed: true };
+    },
+    "worktree/merge": ({ path: worktreePath }) => worktrees.merge(worktreePath),
+    "worktree/finishMerge": ({ path: worktreePath }) =>
+      worktrees.finishMerge(worktreePath),
+    "worktree/abortMerge": async ({ path: worktreePath }) => {
+      await worktrees.abortMerge(worktreePath);
+      return { ok: true };
+    },
+    "worktree/publish": ({ path: worktreePath }) =>
+      worktrees.publish(worktreePath),
   };
 }

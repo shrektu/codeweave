@@ -54,6 +54,18 @@ const VALID_REQUESTS: [string, unknown][] = [
     },
   ],
   ["session/start", { cwd: "/work", taskClass: "heavy" }],
+  ["session/start", { cwd: "/work", worktree: { baseBranch: "main" } }],
+  ["git/repoInfo", { cwd: "/work" }],
+  ["worktree/info", { cwd: "/work" }],
+  ["worktree/status", { path: "/work/.worktrees/proj-cw-01234567" }],
+  [
+    "worktree/remove",
+    { path: "/work/.worktrees/proj-cw-01234567", discard: true },
+  ],
+  ["worktree/merge", { path: "/work/.worktrees/proj-cw-01234567" }],
+  ["worktree/finishMerge", { path: "/work/.worktrees/proj-cw-01234567" }],
+  ["worktree/abortMerge", { path: "/work/.worktrees/proj-cw-01234567" }],
+  ["worktree/publish", { path: "/work/.worktrees/proj-cw-01234567" }],
   ["settings/set", { defaultTaskClass: "light" }],
   ["session/stop", { sessionId: "s-1" }],
   ["session/close", { sessionId: "s-1" }],
@@ -302,6 +314,26 @@ const INVALID_REQUESTS: [string, unknown][] = [
     request("settings/set", { defaultWorkspace: 5 }),
   ],
   ["session/start with empty cwd", request("session/start", { cwd: "" })],
+  [
+    "session/start with an empty worktree base",
+    request("session/start", { cwd: "/w", worktree: { baseBranch: "" } }),
+  ],
+  [
+    "session/start with an extra worktree key",
+    request("session/start", {
+      cwd: "/w",
+      worktree: { baseBranch: "main", branch: "x" },
+    }),
+  ],
+  ["worktree/status without a path", request("worktree/status", {})],
+  [
+    "worktree/remove without discard",
+    request("worktree/remove", { path: "/w" }),
+  ],
+  [
+    "worktree/publish with an extra key",
+    request("worktree/publish", { path: "/w", force: true }),
+  ],
   [
     "session/start with unknown profile",
     request("session/start", { cwd: "/w", profile: "yolo" }),
