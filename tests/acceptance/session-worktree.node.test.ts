@@ -531,6 +531,10 @@ it("repo_info_lists_branches", async () => {
   expect(info?.branches).toContain("main");
   expect(info?.branches).toContain("topic");
   expect(info?.branches).toEqual([...(info?.branches ?? [])].sort());
+  expect(info?.dirty).toBe(false);
+  await writeFile(join(repo, "untracked.txt"), "new\n");
+  const dirty = await rig.call("git/repoInfo", { cwd: repo });
+  expect(dirty?.dirty).toBe(true);
   const plain = join(root, "plain");
   await mkdir(plain);
   expect(await rig.call("git/repoInfo", { cwd: plain })).toBeNull();

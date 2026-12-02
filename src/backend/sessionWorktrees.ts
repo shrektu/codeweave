@@ -798,11 +798,12 @@ async function repoInfo(
     }
     throw error;
   }
-  const [currentBranch, branches] = await Promise.all([
+  const [currentBranch, branches, dirty] = await Promise.all([
     deps.flowWorktrees.currentBranch(root),
     deps.flowWorktrees.listBranches(root),
+    deps.flowWorktrees.isDirty(root),
   ]);
-  return { root, currentBranch, branches };
+  return { root, currentBranch, branches, dirty };
 }
 
 export function createSessionWorktrees(

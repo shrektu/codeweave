@@ -5,6 +5,7 @@ import type {
   AccountRuntimeView,
   SessionHistoryEntry,
   SessionView,
+  SessionWorktreeView,
 } from "../../shared/views";
 import {
   folderLabel,
@@ -14,8 +15,11 @@ import {
   MS_PER_SECOND,
   shownSessionOf,
 } from "../format";
+import type { IpcClient } from "../ipc";
 import { useApp } from "../services";
 import { useNow } from "../useNow";
+
+import { WorktreeEndDialog } from "./WorktreeEndDialog";
 
 export interface SidebarProps {
   onManageAccounts: () => void;
@@ -25,6 +29,59 @@ export interface SidebarProps {
 const NO_FOLDER_LABEL = "No folder";
 const SAVED_LABEL = "Saved";
 const ARCHIVED_LABEL = "Archived";
+
+async function sessionWorktreeOf(
+  client: IpcClient,
+  cwd: string,
+): Promise<SessionWorktreeView | null> {
+  try {
+    return await client.request("worktree/info", { cwd });
+  } catch (error: unknown) {
+    console.warn("Could not read the session worktree", error);
+    return null;
+  }
+}
+
+type SessionRun = (
+  sessionId: string,
+  action: () => Promise<unknown>,
+) => Promise<void>;
+
+type WorktreeHandler = (worktree: SessionWorktreeView | null) => void;
+
+function archiveWorktreeSession(
+  client: IpcClient,
+  run: SessionRun,
+  entry: SessionHistoryEntry,
+  onWorktree: WorktreeHandler,
+): void {
+  void run(entry.id, async () => {
+    await client.request("history/archive", {
+      sessionId: entry.id,
+      archived: true,
+    });
+    const worktree = await sessionWorktreeOf(client, entry.cwd);
+    if (worktree !== null) {
+      onWorktree(worktree);
+    }
+  });
+}
+
+function closeWorktreeSession(
+  client: IpcClient,
+  run: SessionRun,
+  view: SessionView,
+  onWorktree: WorktreeHandler,
+): void {
+  void run(view.id, async () => {
+    await client.request("session/close", { sessionId: view.id });
+    const worktree = await sessionWorktreeOf(client, view.cwd);
+    if (worktree !== null) {
+      onWorktree(worktree);
+    }
+  });
+}
+
 function sessionLabel(session: SessionView): string {
   if (!session.explicitFolder) {
     return NO_FOLDER_LABEL;
@@ -133,6 +190,21 @@ function SessionsSection({
   const { client, store, state } = useApp();
   const [showArchived, setShowArchived] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [ending, setEnding] = useState<readonly SessionWorktreeView[]>([]);
+  const endingWorktree = ending[0] ?? null;
+  const enqueueWorktree = (worktree: SessionWorktreeView | null): void => {
+    if (worktree === null) {
+      return;
+    }
+    setEnding((queue) =>
+      queue.some((item) => item.path === worktree.path)
+        ? queue
+        : [...queue, worktree],
+    );
+  };
+  const closeEnding = (): void => {
+    setEnding((queue) => queue.slice(1));
+  };
   const items = sessionListItems(
     state.snapshot?.sessions ?? [],
     state.history,
@@ -152,91 +224,83 @@ function SessionsSection({
   };
 
   return (
-    <nav className="sidebar-section" aria-label="Sessions">
-      <div className="sidebar-head">
-        <h2 className="sec">Sessions</h2>
-        <button
-          type="button"
-          className="btn"
-          onClick={() => {
-            store.activateSession(null);
-            onOpenSession?.();
-          }}
-        >
-          New session
-        </button>
-      </div>
-      <label className="field archive-toggle">
-        <input
-          type="checkbox"
-          checked={showArchived}
-          onChange={(event) => {
-            setShowArchived(event.target.checked);
-          }}
-        />
-        Show archived
-      </label>
-      {items.length === 0 ? (
-        <p className="empty">No sessions yet</p>
-      ) : (
-        <ul>
-          {items.map((item) => {
-            const active = item.id === state.activeSessionId;
-            const select = (): void => {
-              store.activateSession(item.id);
+    <>
+      <nav className="sidebar-section" aria-label="Sessions">
+        <div className="sidebar-head">
+          <h2 className="sec">Sessions</h2>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              store.activateSession(null);
               onOpenSession?.();
-            };
-            const closing = busyId === item.id;
-            if (item.history !== null && item.view === null) {
-              const entry = item.history;
-              return (
-                <HistoryRow
-                  key={item.id}
-                  entry={entry}
-                  active={active}
-                  closing={closing}
-                  onSelect={select}
-                  onArchive={() => {
-                    void run(item.id, () =>
-                      client.request("history/archive", {
-                        sessionId: item.id,
-                        archived: true,
-                      }),
-                    );
-                  }}
-                  onRestore={() => {
-                    void run(item.id, () =>
-                      client.request("history/archive", {
-                        sessionId: item.id,
-                        archived: false,
-                      }),
-                    );
-                  }}
-                />
-              );
-            }
-            if (item.view === null) {
-              return null;
-            }
-            return (
-              <SessionRow
+            }}
+          >
+            New session
+          </button>
+        </div>
+        <label className="field archive-toggle">
+          <input
+            type="checkbox"
+            checked={showArchived}
+            onChange={(event) => {
+              setShowArchived(event.target.checked);
+            }}
+          />
+          Show archived
+        </label>
+        {items.length === 0 ? (
+          <p className="empty">No sessions yet</p>
+        ) : (
+          <ul>
+            {items.map((item) => (
+              <SessionRowItem
                 key={item.id}
-                session={item.view}
-                title={itemLabel(item)}
-                active={active}
-                closing={closing}
-                onSelect={select}
+                item={item}
+                active={item.id === state.activeSessionId}
+                closing={busyId === item.id}
+                onSelect={() => {
+                  store.activateSession(item.id);
+                  onOpenSession?.();
+                }}
+                onArchive={() => {
+                  if (item.history !== null) {
+                    archiveWorktreeSession(
+                      client,
+                      run,
+                      item.history,
+                      enqueueWorktree,
+                    );
+                  }
+                }}
+                onRestore={() => {
+                  if (item.history !== null) {
+                    restoreSession(client, run, item.history);
+                  }
+                }}
                 onClose={() => {
-                  void run(item.id, () =>
-                    client.request("session/close", { sessionId: item.id }),
-                  );
+                  if (item.view !== null) {
+                    closeWorktreeSession(
+                      client,
+                      run,
+                      item.view,
+                      enqueueWorktree,
+                    );
+                  }
                 }}
               />
-            );
-          })}
-        </ul>
+            ))}
+          </ul>
+        )}
+      </nav>
+      {endingWorktree !== null && (
+        <WorktreeEndDialog
+          key={endingWorktree.path}
+          worktree={endingWorktree}
+          onClose={closeEnding}
+        />
       )}
-    </nav>
+    </>
   );
 }
 
@@ -334,6 +398,65 @@ function HistoryRow({
         </button>
       )}
     </li>
+  );
+}
+
+function restoreSession(
+  client: IpcClient,
+  run: SessionRun,
+  entry: SessionHistoryEntry,
+): void {
+  void run(entry.id, () =>
+    client.request("history/archive", {
+      sessionId: entry.id,
+      archived: false,
+    }),
+  );
+}
+
+interface SessionRowItemProps {
+  readonly item: SessionListItem;
+  readonly active: boolean;
+  readonly closing: boolean;
+  readonly onSelect: () => void;
+  readonly onArchive: () => void;
+  readonly onRestore: () => void;
+  readonly onClose: () => void;
+}
+
+function SessionRowItem({
+  item,
+  active,
+  closing,
+  onSelect,
+  onArchive,
+  onRestore,
+  onClose,
+}: SessionRowItemProps): JSX.Element | null {
+  if (item.history !== null && item.view === null) {
+    return (
+      <HistoryRow
+        entry={item.history}
+        active={active}
+        closing={closing}
+        onSelect={onSelect}
+        onArchive={onArchive}
+        onRestore={onRestore}
+      />
+    );
+  }
+  if (item.view === null) {
+    return null;
+  }
+  return (
+    <SessionRow
+      session={item.view}
+      title={itemLabel(item)}
+      active={active}
+      closing={closing}
+      onSelect={onSelect}
+      onClose={onClose}
+    />
   );
 }
 

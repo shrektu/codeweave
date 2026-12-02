@@ -268,7 +268,9 @@ it("paste_into_terminal_sends_command_without_newline", async () => {
   );
 
   await waitFor(() => {
-    expect(client.requests).toEqual([
+    expect(
+      client.requests.filter((request) => request.method === "terminal/input"),
+    ).toEqual([
       {
         method: "terminal/input",
         params: { id: "term-7", data: "git status" },

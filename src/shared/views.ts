@@ -407,6 +407,7 @@ export const RepoInfoViewSchema = z.strictObject({
   root: NonEmptyString,
   currentBranch: z.string().nullable(),
   branches: z.array(z.string()),
+  dirty: z.boolean(),
 });
 export type RepoInfoView = z.infer<typeof RepoInfoViewSchema>;
 
