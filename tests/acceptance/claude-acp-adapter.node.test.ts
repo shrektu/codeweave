@@ -594,6 +594,15 @@ describe("acp adapter: launch environment", () => {
     expect(spec?.env.ELECTRON_RUN_AS_NODE).toBe("1");
     expect(spec?.env.CLAUDE_CODE_EXECUTABLE).toBe("/usr/bin/claude");
   });
+
+  it("acp_spawn_env_enables_todo_tools", async () => {
+    const rig = await createRig();
+    await startHandle(rig);
+
+    expect(rig.container.specs[0]?.env.CLAUDE_CODE_ENABLE_TODO_TOOLS).toBe(
+      "true",
+    );
+  });
 });
 
 describe("acp adapter: model selection", () => {

@@ -58,7 +58,11 @@ describe("buildClaudeLaunch", () => {
     expect(launch.args).toHaveLength(3);
     expect(launch.args[0]).toBe("-e");
     expect(launch.args[2]).toBe("/opt/app/acp/dist/index.js");
-    expect(launch.env).toEqual({ PATH: "/usr/bin", ELECTRON_RUN_AS_NODE: "1" });
+    expect(launch.env).toEqual({
+      PATH: "/usr/bin",
+      ELECTRON_RUN_AS_NODE: "1",
+      CLAUDE_CODE_ENABLE_TODO_TOOLS: "true",
+    });
     expect(env).toEqual({ PATH: "/usr/bin" });
   });
 
@@ -72,11 +76,13 @@ describe("buildClaudeLaunch", () => {
     expect(buildClaudeLaunch({ ...base, toolsEnabled: true }).env).toEqual({
       PATH: "/usr/bin",
       ELECTRON_RUN_AS_NODE: "1",
+      CLAUDE_CODE_ENABLE_TODO_TOOLS: "true",
       ENABLE_TOOL_SEARCH: "false",
     });
     expect(buildClaudeLaunch({ ...base, toolsEnabled: false }).env).toEqual({
       PATH: "/usr/bin",
       ELECTRON_RUN_AS_NODE: "1",
+      CLAUDE_CODE_ENABLE_TODO_TOOLS: "true",
     });
   });
 
@@ -89,6 +95,26 @@ describe("buildClaudeLaunch", () => {
     });
 
     expect(launch.env[ENABLE_TOOL_SEARCH_ENV]).toBe(FLAG_DISABLED);
+  });
+
+  it("enables_todo_tools_in_every_claude_launch", () => {
+    const base = {
+      execPath: "/opt/app/codeweave",
+      adapterEntry: "/opt/app/acp/dist/index.js",
+      env: { PATH: "/usr/bin" },
+    };
+
+    expect(
+      buildClaudeLaunch({ ...base, toolsEnabled: true }).env
+        .CLAUDE_CODE_ENABLE_TODO_TOOLS,
+    ).toBe("true");
+    expect(
+      buildClaudeLaunch({ ...base, toolsEnabled: false }).env
+        .CLAUDE_CODE_ENABLE_TODO_TOOLS,
+    ).toBe("true");
+    expect(buildClaudeLaunch(base).env.CLAUDE_CODE_ENABLE_TODO_TOOLS).toBe(
+      "true",
+    );
   });
 
   it("launcher_child_does_not_inherit_electron_run_as_node", async () => {

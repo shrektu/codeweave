@@ -6,9 +6,11 @@ import {
   CLAUDE_ACP_ENTRY,
   CLAUDE_ACP_PACKAGE,
   ELECTRON_RUN_AS_NODE_ENV,
+  ENABLE_TODO_TOOLS_ENV,
   ENABLE_TOOL_SEARCH_ENV,
   FLAG_DISABLED,
   FLAG_ENABLED,
+  FLAG_TRUE,
   LAUNCHER_SCRIPT,
 } from "../constants";
 
@@ -32,6 +34,7 @@ export function buildClaudeLaunch(input: ClaudeLaunchInput): ClaudeLaunch {
     env: {
       ...input.env,
       [ELECTRON_RUN_AS_NODE_ENV]: FLAG_ENABLED,
+      [ENABLE_TODO_TOOLS_ENV]: FLAG_TRUE,
       ...(input.toolsEnabled === true
         ? { [ENABLE_TOOL_SEARCH_ENV]: FLAG_DISABLED }
         : {}),

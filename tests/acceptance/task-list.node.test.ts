@@ -283,6 +283,10 @@ it("plan during a flow node turn leaves the run unchanged", async () => {
   expect(view.permissions).toEqual([]);
   expect(view.lastTurn).toEqual({ kind: "ended", stopReason: "end_turn" });
   expect(view.taskLists).toEqual([{ seq: 1, entries: FIRST_PLAN_VIEW }]);
+  expect(rig.container.specs.length).toBeGreaterThan(0);
+  for (const spec of rig.container.specs) {
+    expect(spec.env.CLAUDE_CODE_ENABLE_TODO_TOOLS).toBe("true");
+  }
 });
 
 it("plan during an orchestrator session turn leaves the turn unchanged", async () => {
@@ -301,4 +305,8 @@ it("plan during an orchestrator session turn leaves the turn unchanged", async (
   expect(view.permissions).toEqual([]);
   expect(view.lastTurn).toEqual({ kind: "ended", stopReason: "end_turn" });
   expect(view.taskLists).toEqual([{ seq: 1, entries: FIRST_PLAN_VIEW }]);
+  expect(rig.container.specs.length).toBeGreaterThan(0);
+  for (const spec of rig.container.specs) {
+    expect(spec.env.CLAUDE_CODE_ENABLE_TODO_TOOLS).toBe("true");
+  }
 });
