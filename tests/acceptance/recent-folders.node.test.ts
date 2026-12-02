@@ -58,6 +58,8 @@ function sessionIn(cwd: string | undefined): SessionView {
     orchestrate: false,
     imageInput: true,
     canCompact: false,
+    taskLists: [],
+    taskListSupport: true,
     prompts: [],
   };
 }

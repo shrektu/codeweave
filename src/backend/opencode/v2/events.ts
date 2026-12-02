@@ -16,6 +16,7 @@ import { OPENCODE_COST_CURRENCY } from "../../../domain/constants";
 import { DEFAULT_TOOL_KIND } from "../../constants";
 import { strippedDiffOf } from "../../fileDiff";
 import {
+  OPENCODE_TODOWRITE_TOOL,
   TITLE_EDIT_FILE,
   TITLE_FETCH_URL,
   TITLE_RUN_COMMAND,
@@ -25,6 +26,7 @@ import {
 } from "../constants";
 import { PERMISSION_OPTIONS, SessionScope } from "../events";
 import { servedModelName } from "../servedModel";
+import { OpencodeTodoSchema, taskEntriesOf } from "../todos";
 
 import {
   DEFAULT_TOOL_TITLE,
@@ -143,6 +145,8 @@ function editDetails(
 
 const COMMAND_SEPARATOR = "\n";
 const CALL_KEY_SEPARATOR = ":";
+
+const TodoInputSchema = z.looseObject({ todos: z.array(OpencodeTodoSchema) });
 
 const CommandInputSchema = z.looseObject({
   command: z.string(),
@@ -307,6 +311,77 @@ function createToolMapper(cwd: string): {
 } {
   const names = new Map<string, string>();
   const editPaths = new Map<string, readonly string[]>();
+  const todoCalls = new Set<string>();
+  const todoInputs = new Map<string, unknown>();
+
+  function forgetTodo(callId: string): void {
+    todoCalls.delete(callId);
+    todoInputs.delete(callId);
+  }
+
+  function mapTodoSuccess(callId: string): AgentEvent[] {
+    const input = todoInputs.get(callId);
+    forgetTodo(callId);
+    const parsed = TodoInputSchema.safeParse(input);
+    return parsed.success
+      ? [{ type: "task_list", entries: taskEntriesOf(parsed.data.todos) }]
+      : [];
+  }
+
+  function mapStarted(
+    event: EventOfType<"session.tool.input.started">,
+  ): AgentEvent[] {
+    names.set(event.data.id, event.data.name);
+    if (event.data.name === OPENCODE_TODOWRITE_TOOL) {
+      todoCalls.add(event.data.id);
+    }
+    return [];
+  }
+
+  function mapCalled(event: EventOfType<"session.tool.called">): AgentEvent[] {
+    if (!todoCalls.has(event.data.id)) {
+      return [mapToolCalledEvent(event, cwd, names, editPaths)];
+    }
+    todoInputs.set(event.data.id, event.data.input);
+    return [];
+  }
+
+  function mapProgress(
+    event: EventOfType<"session.tool.progress">,
+  ): AgentEvent[] {
+    return todoCalls.has(event.data.id)
+      ? []
+      : [
+          {
+            type: "tool_call_update",
+            toolCallId: event.data.id,
+            status: "in_progress",
+          },
+        ];
+  }
+
+  function mapSuccess(
+    event: EventOfType<"session.tool.success">,
+  ): AgentEvent[] {
+    return todoCalls.has(event.data.id)
+      ? mapTodoSuccess(event.data.id)
+      : [mapToolSuccess(event, editPaths)];
+  }
+
+  function mapFailed(event: EventOfType<"session.tool.failed">): AgentEvent[] {
+    if (todoCalls.has(event.data.id)) {
+      forgetTodo(event.data.id);
+      return [];
+    }
+    return [
+      {
+        type: "tool_call_update",
+        toolCallId: event.data.id,
+        status: "failed",
+        output: event.data.error.message,
+      },
+    ];
+  }
 
   return {
     recordEditPaths(toolCallId, paths) {
@@ -315,29 +390,15 @@ function createToolMapper(cwd: string): {
     map(event) {
       switch (event.type) {
         case OpencodeV2EventType.toolInputStarted:
-          names.set(event.data.id, event.data.name);
-          return [];
+          return mapStarted(event);
         case OpencodeV2EventType.toolCalled:
-          return [mapToolCalledEvent(event, cwd, names, editPaths)];
+          return mapCalled(event);
         case OpencodeV2EventType.toolProgress:
-          return [
-            {
-              type: "tool_call_update",
-              toolCallId: event.data.id,
-              status: "in_progress",
-            },
-          ];
+          return mapProgress(event);
         case OpencodeV2EventType.toolSuccess:
-          return [mapToolSuccess(event, editPaths)];
+          return mapSuccess(event);
         case OpencodeV2EventType.toolFailed:
-          return [
-            {
-              type: "tool_call_update",
-              toolCallId: event.data.id,
-              status: "failed",
-              output: event.data.error.message,
-            },
-          ];
+          return mapFailed(event);
         default:
           return [];
       }

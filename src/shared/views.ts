@@ -17,6 +17,7 @@ import {
 } from "../domain/flowRun";
 import { RouteSource } from "../domain/routing";
 import { TaskClass, TaskClassSchema } from "../domain/taskClass";
+import { TaskStatus } from "../domain/taskList";
 import { emptyUsageLedger } from "../domain/usageLedger";
 import type { AllowRule } from "../domain/permissionAllowlist";
 import {
@@ -197,6 +198,18 @@ export const MessageViewSchema = z.strictObject({
 });
 export type MessageView = z.infer<typeof MessageViewSchema>;
 
+export const TaskEntryViewSchema = z.strictObject({
+  content: z.string(),
+  status: z.enum(TaskStatus),
+});
+export type TaskEntryView = z.infer<typeof TaskEntryViewSchema>;
+
+export const TaskListViewSchema = z.strictObject({
+  seq: z.int().nonnegative(),
+  entries: z.array(TaskEntryViewSchema),
+});
+export type TaskListView = z.infer<typeof TaskListViewSchema>;
+
 export const AttachmentViewSchema = z.strictObject({
   id: z.string().regex(ATTACHMENT_ID_PATTERN),
   name: z.string().min(1).max(255),
@@ -334,6 +347,7 @@ export const SessionViewSchema = z.strictObject({
   activeProvider: z.enum(ProviderId),
   messages: z.array(MessageViewSchema),
   toolCalls: z.array(ToolCallViewSchema),
+  taskLists: z.array(TaskListViewSchema),
   permissions: z.array(PermissionViewSchema),
   limits: z.array(LimitViewSchema),
   lastTurn: LastTurnViewSchema.nullable(),
@@ -346,6 +360,7 @@ export const SessionViewSchema = z.strictObject({
   orchestrate: z.boolean(),
   imageInput: z.boolean(),
   canCompact: z.boolean(),
+  taskListSupport: z.boolean(),
   prompts: z.array(PromptViewSchema),
 });
 export type SessionView = z.infer<typeof SessionViewSchema>;
@@ -391,6 +406,7 @@ export const StoredSessionSchema = z.strictObject({
   messages: z.array(MessageViewSchema),
   toolCalls: z.array(ToolCallViewSchema),
   turns: z.array(TurnRouteViewSchema),
+  taskLists: z.array(TaskListViewSchema).default([]),
   lastTurn: LastTurnViewSchema.nullable(),
   usage: UsageLedgerViewSchema.default(emptyUsageLedger()),
   nativeSessions: z.array(NativeSessionRefSchema).default([]),

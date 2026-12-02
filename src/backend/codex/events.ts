@@ -1,3 +1,5 @@
+import type { z } from "zod";
+
 import {
   ERROR_KIND_AUTH_REQUIRED,
   ERROR_KIND_RATE_LIMIT,
@@ -5,8 +7,10 @@ import {
   RATE_LIMIT_TYPE_FIVE_HOUR,
   RATE_LIMIT_TYPE_SEVEN_DAY,
 } from "../../domain/constants";
+import { contextUsageOf } from "../../domain/contextUsage";
 import {
   DiffOmission,
+  UsageReportMode,
   FileChange,
   type AgentEvent,
   type FileDiff,
@@ -14,7 +18,8 @@ import {
   type ToolCallStatus,
 } from "../../domain/events";
 import type { LimitWindow } from "../../domain/limitWindows";
-import { PermissionProfile } from "../../domain/types";
+import { TaskStatus } from "../../domain/taskList";
+import { PermissionProfile, ProviderId } from "../../domain/types";
 import {
   DEFAULT_TOOL_KIND,
   DIFF_MAX_FILE_BYTES,
@@ -32,6 +37,7 @@ import {
   CodexItemStatus,
   CodexItemType,
   CodexPermissionChoice,
+  CodexPlanStatus,
   CodexSandboxMode,
   CodexSandboxPolicyType,
   HTTP_STATUS_UNAUTHORIZED,
@@ -66,7 +72,9 @@ import {
   type RateLimitsReadResponse,
   type RateLimitWindow,
   type ThreadItem,
+  type ThreadTokenUsageUpdatedParamsSchema,
   type TurnError,
+  type TurnPlanUpdatedParams,
 } from "./protocol";
 
 type RateLimitEvent = Extract<AgentEvent, { type: "rate_limit" }>;
@@ -347,6 +355,26 @@ export function mapAgentMessageDelta(
   params: AgentMessageDeltaParams,
 ): AgentEvent {
   return { type: "text", messageId: params.itemId, text: params.delta };
+}
+
+const PLAN_STATUS: Readonly<Record<string, TaskStatus>> = {
+  [CodexPlanStatus.pending]: TaskStatus.pending,
+  [CodexPlanStatus.inProgress]: TaskStatus.inProgress,
+  [CodexPlanStatus.completed]: TaskStatus.completed,
+};
+
+export function mapPlanUpdated(params: TurnPlanUpdatedParams): AgentEvent {
+  const entries = params.plan.flatMap((entry) =>
+    entry.step.trim() === ""
+      ? []
+      : [
+          {
+            content: entry.step,
+            status: PLAN_STATUS[entry.status] ?? TaskStatus.pending,
+          },
+        ],
+  );
+  return { type: "task_list", entries };
 }
 
 const COMMAND_OPTIONS: readonly PermissionOption[] = [
@@ -652,4 +680,38 @@ export function mapTurnError(error: TurnError): TurnErrorEvent {
     rpcCode: null,
     message: error.message,
   };
+}
+
+export function tokenUsageEvents(
+  parsed: z.infer<typeof ThreadTokenUsageUpdatedParamsSchema>,
+): AgentEvent[] {
+  const events: AgentEvent[] = [];
+  const usage = contextUsageOf(
+    parsed.tokenUsage.last.totalTokens,
+    parsed.tokenUsage.modelContextWindow,
+  );
+  if (usage !== null) {
+    events.push({ type: "context_usage", usage });
+  }
+  const totals = parsed.tokenUsage.total;
+  if (totals.inputTokens === undefined || totals.outputTokens === undefined) {
+    return events;
+  }
+  const cached = totals.cachedInputTokens ?? 0;
+  const reasoning = totals.reasoningOutputTokens ?? 0;
+  events.push({
+    type: "usage_report",
+    provider: ProviderId.codex,
+    key: parsed.threadId,
+    mode: UsageReportMode.cumulative,
+    tokens: {
+      input: Math.max(totals.inputTokens - cached, 0),
+      output: Math.max(totals.outputTokens - reasoning, 0),
+      cacheRead: cached,
+      cacheWrite: totals.cacheWriteInputTokens ?? 0,
+      reasoning,
+    },
+    cost: null,
+  });
+  return events;
 }

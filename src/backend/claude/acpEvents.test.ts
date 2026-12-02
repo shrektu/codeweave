@@ -444,7 +444,6 @@ describe("mapSessionUpdate ignored updates", () => {
         content: { type: "text", text: "thinking" },
       },
     ],
-    ["plan", { sessionUpdate: "plan", entries: [] }],
     [
       "commands",
       { sessionUpdate: "available_commands_update", availableCommands: [] },
@@ -852,4 +851,81 @@ it("acp_hook_hunks_pair_with_held_locations", () => {
       ],
     },
   ]);
+});
+
+describe("mapSessionUpdate plan", () => {
+  it("plan_update_maps_to_a_task_list_in_order", () => {
+    const events = mapSessionUpdate({
+      sessionUpdate: "plan",
+      entries: [
+        { content: "Read the code", status: "completed", priority: "high" },
+        {
+          content: "Write the change",
+          status: "in_progress",
+          priority: "medium",
+        },
+        { content: "Run the tests", status: "pending", priority: "low" },
+      ],
+    });
+
+    expect(events).toEqual([
+      {
+        type: "task_list",
+        entries: [
+          { content: "Read the code", status: "completed" },
+          { content: "Write the change", status: "in_progress" },
+          { content: "Run the tests", status: "pending" },
+        ],
+      },
+    ]);
+  });
+
+  it("plan_entry_with_empty_content_is_dropped", () => {
+    const events = mapSessionUpdate({
+      sessionUpdate: "plan",
+      entries: [
+        { content: "Read the code", status: "completed", priority: "high" },
+        { content: "   ", status: "pending", priority: "low" },
+      ],
+    });
+
+    expect(events).toEqual([
+      {
+        type: "task_list",
+        entries: [{ content: "Read the code", status: "completed" }],
+      },
+    ]);
+  });
+
+  it("plan_without_entries_maps_to_an_empty_task_list", () => {
+    const events = mapSessionUpdate({ sessionUpdate: "plan", entries: [] });
+
+    expect(events).toEqual([{ type: "task_list", entries: [] }]);
+  });
+});
+
+describe("mapSessionUpdate plan in progress", () => {
+  it("maps_in_progress_plan_entries_with_the_text_the_agent_sends", () => {
+    const events = mapSessionUpdate({
+      sessionUpdate: "plan",
+      entries: [
+        {
+          content: "Writing the parser",
+          status: "in_progress",
+          priority: "medium",
+        },
+        { content: "Write the parser", status: "pending", priority: "low" },
+      ],
+    });
+
+    expect(events).toEqual([
+      {
+        type: "task_list",
+        entries: [
+          { content: "Writing the parser", status: "in_progress" },
+          { content: "Write the parser", status: "pending" },
+        ],
+      },
+    ]);
+  });
 });

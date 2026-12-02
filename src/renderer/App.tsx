@@ -16,6 +16,7 @@ import {
 } from "react";
 
 import { isRunOpen } from "../domain/flowState";
+import { taskProgress } from "../domain/taskList";
 import {
   Appearance as AppearanceSetting,
   DefinitionSource,
@@ -26,6 +27,7 @@ import type {
   FlowRunView,
   FlowsList,
   FlowView,
+  SessionEditsView,
   SessionView,
   Snapshot,
 } from "../shared/views";
@@ -47,6 +49,8 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { SourceBadge } from "./components/SourceBadge";
 import { SwitchLog } from "./components/SwitchLog";
+import { TaskListPanel } from "./components/TaskList";
+import { TASK_LIST_STRINGS } from "./components/taskListStrings";
 import { TerminalDock } from "./components/TerminalDock";
 import { UpdateBanner } from "./components/UpdateBanner";
 import {
@@ -98,7 +102,7 @@ import { useGpuAccelerated } from "./useGpuAccelerated";
 
 type OpenDialog = "accounts" | "settings" | null;
 type CentreTab = "session" | "flow" | "agents";
-type SideTab = "limits" | "edits";
+type SideTab = "limits" | "edits" | "tasks";
 
 const CENTRE_TABS: readonly { id: CentreTab; label: string }[] = [
   { id: "session", label: "Session" },
@@ -630,6 +634,60 @@ function backendText(status: BackendStatus): string {
   }
 }
 
+interface SidePanelProps {
+  readonly tab: SideTab;
+  readonly session: SessionView | null;
+  readonly edits: SessionEditsView | null;
+  readonly flowRunOpen: boolean;
+}
+
+function SidePanel({
+  tab,
+  session,
+  edits,
+  flowRunOpen,
+}: SidePanelProps): JSX.Element {
+  switch (tab) {
+    case "limits":
+      return (
+        <div
+          id="side-panel-limits"
+          role="tabpanel"
+          aria-labelledby="side-tab-limits"
+        >
+          <LimitsPanel />
+          <SwitchLog />
+        </div>
+      );
+    case "edits":
+      return (
+        <div
+          id="side-panel-edits"
+          role="tabpanel"
+          aria-labelledby="side-tab-edits"
+        >
+          <EditedFilesPanel
+            edits={edits}
+            cwd={session?.cwd ?? null}
+            sessionId={session?.id ?? null}
+            turnInFlight={session?.turnInFlight ?? false}
+            flowRunOpen={flowRunOpen}
+          />
+        </div>
+      );
+    case "tasks":
+      return (
+        <div
+          id="side-panel-tasks"
+          role="tabpanel"
+          aria-labelledby="side-tab-tasks"
+        >
+          <TaskListPanel session={session} />
+        </div>
+      );
+  }
+}
+
 export function App(): JSX.Element {
   const { client, state } = useApp();
   const [measuredFps, setMeasuredFps] = useState<number | undefined>(undefined);
@@ -731,6 +789,16 @@ export function App(): JSX.Element {
           (entry) => entry.sessionId === sessionId,
         ) ?? null);
   const editedFileCount = sessionEdits?.files.length ?? 0;
+  const lastTaskList = activeSession?.taskLists.at(-1);
+  const taskListProgress =
+    lastTaskList === undefined ? null : taskProgress(lastTaskList.entries);
+  const taskTabLabel =
+    taskListProgress === null || taskListProgress.total === 0
+      ? TASK_LIST_STRINGS.tabLabel
+      : TASK_LIST_STRINGS.tabLabelWithProgress(
+          taskListProgress.done,
+          taskListProgress.total,
+        );
   const flowRunOpen =
     state.snapshot?.flowRuns.some((run) => isRunOpen(run.status)) ?? false;
 
@@ -881,31 +949,26 @@ export function App(): JSX.Element {
               ? `Edited files (${String(editedFileCount)})`
               : "Edited files"}
           </button>
+          <button
+            type="button"
+            role="tab"
+            id="side-tab-tasks"
+            aria-selected={sideTab === "tasks"}
+            aria-controls="side-panel-tasks"
+            className="tab"
+            onClick={() => {
+              setSideTab("tasks");
+            }}
+          >
+            {taskTabLabel}
+          </button>
         </div>
-        {sideTab === "limits" ? (
-          <div
-            id="side-panel-limits"
-            role="tabpanel"
-            aria-labelledby="side-tab-limits"
-          >
-            <LimitsPanel />
-            <SwitchLog />
-          </div>
-        ) : (
-          <div
-            id="side-panel-edits"
-            role="tabpanel"
-            aria-labelledby="side-tab-edits"
-          >
-            <EditedFilesPanel
-              edits={sessionEdits}
-              cwd={activeSession?.cwd ?? null}
-              sessionId={sessionId}
-              turnInFlight={activeSession?.turnInFlight ?? false}
-              flowRunOpen={flowRunOpen}
-            />
-          </div>
-        )}
+        <SidePanel
+          tab={sideTab}
+          session={activeSession}
+          edits={sessionEdits}
+          flowRunOpen={flowRunOpen}
+        />
       </div>
       {openDialog === "accounts" && <AccountsDialog onClose={closeDialog} />}
       {openDialog === "settings" && <SettingsDialog onClose={closeDialog} />}

@@ -54,6 +54,8 @@ function view(overrides: Partial<SessionView> = {}): SessionView {
     orchestrate: false,
     imageInput: true,
     canCompact: false,
+    taskLists: [],
+    taskListSupport: true,
     prompts: [...PROMPTS],
     ...overrides,
   };
@@ -76,6 +78,7 @@ function storedSession(overrides: Partial<StoredSession> = {}): StoredSession {
     messages: [],
     toolCalls: [],
     turns: [],
+    taskLists: [],
     lastTurn: null,
     usage: emptyUsageLedger(),
     nativeSessions: [],

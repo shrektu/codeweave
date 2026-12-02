@@ -19,6 +19,7 @@ export default defineConfig({
     "transcript.spec.ts",
     "permissionModes.spec.ts",
     "noFolderStart.spec.ts",
+    "taskList.spec.ts",
   ],
   timeout: TEST_TIMEOUT_MS,
   workers: 1,

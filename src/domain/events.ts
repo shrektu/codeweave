@@ -1,4 +1,5 @@
 import type { LimitWindow } from "./limitWindows";
+import type { TaskEntry } from "./taskList";
 import type { ProviderId } from "./types";
 
 export type ToolCallStatus = "pending" | "in_progress" | "completed" | "failed";
@@ -111,6 +112,7 @@ export type AgentEvent =
     }
   | { readonly type: "api_retry" }
   | { readonly type: "model"; readonly model: string }
+  | { readonly type: "task_list"; readonly entries: readonly TaskEntry[] }
   | { readonly type: "context_usage"; readonly usage: ContextUsage }
   | {
       readonly type: "usage_report";

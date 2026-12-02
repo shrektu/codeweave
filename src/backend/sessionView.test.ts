@@ -7,6 +7,7 @@ import {
   type PermissionBase,
 } from "../domain/permissionRecords";
 import { INITIAL_SESSION_STATE } from "../domain/sessionReducer";
+import { TaskStatus } from "../domain/taskList";
 import { PermissionProfile, ProviderId, type Account } from "../domain/types";
 import type { PermissionView } from "../shared/views";
 
@@ -138,5 +139,65 @@ describe("toSessionView proposed diffs", () => {
 
   it("pending_permission_without_diffs_has_an_empty_list", () => {
     expect(viewOf(base()).proposedDiffs).toEqual([]);
+  });
+});
+
+const TASK_LISTS = [
+  {
+    seq: 3,
+    entries: [
+      { content: "Read the code", status: TaskStatus.completed },
+      { content: "Run the tests", status: TaskStatus.inProgress },
+    ],
+  },
+];
+
+function listViewOf(provider: ProviderId): SessionViewInput {
+  return {
+    id: "sess-1",
+    createdAt: 0,
+    cwd: "/home/user/project",
+    explicitFolder: true,
+    provider,
+    accounts: [],
+    profile: PermissionProfile.ask,
+    phase: { phase: "halted" },
+    state: { ...INITIAL_SESSION_STATE, taskLists: TASK_LISTS },
+    limits: [],
+    turnInFlight: false,
+    canCompact: false,
+    flowRef: null,
+    orchestrate: false,
+    hiddenRequestIds: new Set<string>(),
+  };
+}
+
+describe("toSessionView task lists", () => {
+  it("maps the snapshots of the session state", () => {
+    const view = toSessionView(listViewOf(ProviderId.claude));
+
+    expect(view.taskLists).toEqual([
+      {
+        seq: 3,
+        entries: [
+          { content: "Read the code", status: "completed" },
+          { content: "Run the tests", status: "in_progress" },
+        ],
+      },
+    ]);
+  });
+
+  it("supports the task list for claude, codex and opencode", () => {
+    expect(
+      [ProviderId.claude, ProviderId.codex, ProviderId.opencode].map(
+        (provider) => toSessionView(listViewOf(provider)).taskListSupport,
+      ),
+    ).toEqual([true, true, true]);
+  });
+
+  it("does not support the task list for gemini", () => {
+    expect(toSessionView(listViewOf(ProviderId.gemini)).taskListSupport).toBe(
+      false,
+    );
   });
 });

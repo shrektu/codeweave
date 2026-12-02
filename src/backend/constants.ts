@@ -254,6 +254,8 @@ export const CLI_CREDENTIAL_FILES: readonly string[] = [
   "google_accounts.json",
 ];
 export const ENABLE_TOOL_SEARCH_ENV = "ENABLE_TOOL_SEARCH";
+export const ENABLE_TODO_TOOLS_ENV = "CLAUDE_CODE_ENABLE_TODO_TOOLS";
+export const FLAG_TRUE = "true";
 export const FLAG_DISABLED = "false";
 export const MCP_HTTP_SERVER_TYPE = "http";
 export const MCP_TOOL_NAME_PREFIX = "mcp__";

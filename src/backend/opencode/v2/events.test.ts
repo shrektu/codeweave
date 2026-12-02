@@ -19,6 +19,18 @@ const PERMISSION_OPTIONS = [
   { optionId: "reject", name: "Reject", kind: "reject_once" },
 ];
 
+const TODO_PAYLOAD = [
+  { content: "Read the code", status: "completed" },
+  { content: "Write the change", status: "in_progress" },
+  { content: "Drop the draft", status: "cancelled" },
+];
+
+const TODO_ENTRIES = [
+  { content: "Read the code", status: "completed" },
+  { content: "Write the change", status: "in_progress" },
+  { content: "Drop the draft", status: "cancelled" },
+];
+
 function event(type: string, data: object): OpencodeV2Event {
   const parsed = parseOpencodeV2Event({ type, data });
   if (parsed === null) {
@@ -281,6 +293,84 @@ describe("v2 tool names", () => {
         status: "completed",
       },
     ]);
+  });
+});
+
+const TODO_IDS = { sessionID: OWN, id: "call_todo" };
+
+function todoStarted(): OpencodeV2Event {
+  return event("session.tool.input.started", {
+    ...TODO_IDS,
+    name: "todowrite",
+  });
+}
+
+function todoCalled(input: unknown): OpencodeV2Event {
+  return event("session.tool.called", { ...TODO_IDS, input });
+}
+
+describe("v2 todowrite tool", () => {
+  it("completed_todowrite_becomes_a_task_list_instead_of_a_tool_call", () => {
+    const mapper = createV2EventMapper(OWN, CWD);
+    mapper.map(todoStarted());
+
+    expect(mapper.map(todoCalled({ todos: TODO_PAYLOAD }))).toEqual([]);
+    expect(mapper.map(event("session.tool.progress", TODO_IDS))).toEqual([]);
+    expect(
+      mapper.map(event("session.tool.success", { ...TODO_IDS, content: [] })),
+    ).toEqual([{ type: "task_list", entries: TODO_ENTRIES }]);
+  });
+
+  it("other_tools_are_unaffected_by_a_previous_todowrite", () => {
+    const mapper = createV2EventMapper(OWN, CWD);
+    const shellIds = { sessionID: OWN, id: "call_shell" };
+    mapper.map(todoStarted());
+    mapper.map(todoCalled({ todos: TODO_PAYLOAD }));
+    mapper.map(
+      event("session.tool.input.started", { ...shellIds, name: "shell" }),
+    );
+
+    expect(
+      mapper.map(
+        event("session.tool.called", { ...shellIds, input: { command: "ls" } }),
+      ),
+    ).toEqual([
+      {
+        type: "tool_call",
+        toolCallId: "call_shell",
+        title: "shell",
+        kind: "execute",
+        status: "pending",
+        rawInput: { command: "ls" },
+      },
+    ]);
+  });
+});
+
+describe("v2 todowrite failures", () => {
+  it("ignores a failed todowrite call", () => {
+    const mapper = createV2EventMapper(OWN, CWD);
+    mapper.map(todoStarted());
+    mapper.map(todoCalled({ todos: TODO_PAYLOAD }));
+
+    expect(
+      mapper.map(
+        event("session.tool.failed", {
+          ...TODO_IDS,
+          error: { type: "aborted", message: "The user declined" },
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("todowrite_input_without_todos_maps_to_nothing", () => {
+    const mapper = createV2EventMapper(OWN, CWD);
+    mapper.map(todoStarted());
+    mapper.map(todoCalled("nope"));
+
+    expect(
+      mapper.map(event("session.tool.success", { ...TODO_IDS, content: [] })),
+    ).toEqual([]);
   });
 });
 

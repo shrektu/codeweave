@@ -4,7 +4,12 @@ export const TurnKind = {
 } as const;
 export type TurnKind = (typeof TurnKind)[keyof typeof TurnKind];
 
-export type ToolInput = Readonly<Record<string, string | readonly string[]>>;
+export type ToolInputValue =
+  | string
+  | readonly ToolInputValue[]
+  | { readonly [key: string]: ToolInputValue };
+
+export type ToolInput = Readonly<Record<string, ToolInputValue>>;
 
 export type MockTurn =
   | { readonly kind: typeof TurnKind.text; readonly text: string }

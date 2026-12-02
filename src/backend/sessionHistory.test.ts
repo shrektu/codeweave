@@ -14,6 +14,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { PermissionProfile, ProviderId } from "../domain/types";
 import { RouteSource } from "../domain/routing";
 import { TaskClass } from "../domain/taskClass";
+import { TaskStatus, type TaskEntry } from "../domain/taskList";
 import { emptyUsageLedger } from "../domain/usageLedger";
 import { IpcErrorCode } from "../shared/protocol";
 import type {
@@ -92,6 +93,7 @@ function view(overrides: Partial<SessionView> = {}): SessionView {
     activeProvider: ProviderId.claude,
     messages: [],
     toolCalls: [],
+    taskLists: [],
     permissions: [],
     limits: [],
     lastTurn: null,
@@ -104,6 +106,7 @@ function view(overrides: Partial<SessionView> = {}): SessionView {
     orchestrate: false,
     imageInput: true,
     canCompact: false,
+    taskListSupport: true,
     prompts: [{ seq: 0, text: "Do the task", attachments: [] }],
     ...overrides,
   };
@@ -599,4 +602,80 @@ it("native_ids_merged_on_record", async () => {
     { accountId: "acc-a", nativeSessionId: "a1" },
     { accountId: "acc-b", nativeSessionId: "b1" },
   ]);
+});
+
+const TASK_PLAN: TaskEntry[] = [
+  { content: "Read the code", status: TaskStatus.completed },
+  { content: "Run the tests", status: TaskStatus.inProgress },
+];
+
+const EMPTIED_TASK_PLAN: TaskEntry[] = [];
+
+it("history keeps task lists and resumes after their seqs", async () => {
+  const dir = await tempDir();
+  const history = createSessionHistory({
+    dir,
+    now: () => NOW,
+    broadcast: () => undefined,
+  });
+  recordView(history, view({ taskLists: [{ seq: 5, entries: TASK_PLAN }] }));
+  await history.flush();
+
+  const stored = await storedIn(dir, SESSION_ID);
+  expect(stored.taskLists).toEqual([{ seq: 5, entries: TASK_PLAN }]);
+
+  const seed = buildResumeSeed(stored, { isRepo: false, cwd: "/work/project" });
+  expect(seed.state.taskLists).toEqual([{ seq: 5, entries: TASK_PLAN }]);
+  expect(seed.state.nextSeq).toBe(6);
+});
+
+it("truncate counts a cut of task lists only", async () => {
+  const dir = await tempDir();
+  const history = createSessionHistory({
+    dir,
+    now: () => NOW,
+    broadcast: () => undefined,
+  });
+  history.record(
+    view({
+      prompts: [
+        { seq: 0, text: "first", attachments: [] },
+        { seq: 4, text: "second", attachments: [] },
+      ],
+      taskLists: [
+        { seq: 1, entries: TASK_PLAN },
+        { seq: 5, entries: EMPTIED_TASK_PLAN },
+      ],
+      lastTurn: { kind: "ended", stopReason: "end_turn" },
+    }),
+    [],
+  );
+  await history.flush();
+
+  const truncated = await history.truncate(SESSION_ID, 4);
+
+  expect(truncated?.taskLists).toEqual([{ seq: 1, entries: TASK_PLAN }]);
+  expect(truncated?.lastTurn).toBeNull();
+});
+
+it("loads a history file without task lists", async () => {
+  const dir = await tempDir();
+  const history = createSessionHistory({
+    dir,
+    now: () => NOW,
+    broadcast: () => undefined,
+  });
+  recordView(history, view());
+  await history.flush();
+  const file = join(dir, `${SESSION_ID}.json`);
+  const stored = JSON.parse(await readFile(file, "utf8")) as Record<
+    string,
+    unknown
+  >;
+  delete stored.taskLists;
+  await writeFile(file, JSON.stringify(stored));
+
+  const loaded = await history.get(SESSION_ID);
+
+  expect(loaded?.taskLists).toEqual([]);
 });

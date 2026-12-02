@@ -346,6 +346,11 @@ export class OpencodeHandle extends OpencodeHandleBase<
           }
         }
         return;
+      case OpencodeEventType.todoUpdated:
+        mapped.forEach((agentEvent) => {
+          this.emit(agentEvent);
+        });
+        return;
       case OpencodeEventType.sessionCreated:
       case OpencodeEventType.sessionUpdated:
         return;

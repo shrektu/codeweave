@@ -21,6 +21,7 @@ import {
   type ToolCallStatus,
 } from "../../domain/events";
 import { ProviderId } from "../../domain/types";
+import { taskStatusOf } from "../../domain/taskList";
 import {
   CLAUDE_MODEL_META_KEY,
   CLAUDE_RATE_LIMIT_META_KEY,
@@ -279,6 +280,17 @@ export function modelOf(
   return resolved === "" ? null : resolved;
 }
 
+function mapPlan(
+  update: Extract<SessionUpdate, { sessionUpdate: "plan" }>,
+): AgentEvent[] {
+  const entries = update.entries.flatMap((entry) =>
+    entry.content.trim() === ""
+      ? []
+      : [{ content: entry.content, status: taskStatusOf(entry.status) }],
+  );
+  return [{ type: "task_list", entries }];
+}
+
 function mapModel(model: unknown): AgentEvent[] {
   return typeof model === "string" && model !== ""
     ? [{ type: "model", model }]
@@ -399,6 +411,8 @@ export function createAcpEventMapper(usageKey: () => string = () => ""): {
         }
         case "usage_update":
           return mapUsageUpdate(update, usageKey());
+        case "plan":
+          return mapPlan(update);
         case "config_option_update":
           return mapModel(modelOf(update.configOptions));
         default:

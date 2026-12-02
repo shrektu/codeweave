@@ -68,6 +68,8 @@ const RUNNING_VIEW: SessionView = {
   orchestrate: false,
   imageInput: true,
   canCompact: false,
+  taskLists: [],
+  taskListSupport: true,
   prompts: [],
 };
 

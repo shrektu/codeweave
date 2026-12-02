@@ -50,6 +50,8 @@ function makeView(overrides: Partial<SessionView> = {}): SessionView {
     orchestrate: false,
     imageInput: true,
     canCompact: false,
+    taskLists: [],
+    taskListSupport: true,
     prompts: [],
     ...overrides,
   };
@@ -137,6 +139,8 @@ it("collects_completed_edits_of_session_and_owned_runs", () => {
       orchestrate: true,
       imageInput: true,
       canCompact: false,
+      taskLists: [],
+      taskListSupport: true,
       toolCalls: [makeToolCall({ toolCallId: "tc-main", diffs: [MAIN_DIFF] })],
     }),
   );

@@ -18,6 +18,7 @@ import {
 import { strippedDiffOf } from "../fileDiff";
 
 import {
+  OPENCODE_TODOWRITE_TOOL,
   OPTION_NAME_ALLOW_ALWAYS,
   OPTION_NAME_ALLOW_ONCE,
   OPTION_NAME_REJECT,
@@ -43,6 +44,7 @@ import type {
   ToolPart,
 } from "./protocol";
 import { servedModelName } from "./servedModel";
+import { taskEntriesOf } from "./todos";
 
 export const SessionScope = {
   own: "own",
@@ -371,6 +373,9 @@ export function createEventMapper(
   }
 
   function mapTool(part: ToolPart): AgentEvent[] {
+    if (part.tool === OPENCODE_TODOWRITE_TOOL) {
+      return [];
+    }
     const seen = tools.has(part.callID);
     tools.add(part.callID);
     toolInputs.set(part.callID, part.state.input);
@@ -406,6 +411,15 @@ export function createEventMapper(
           return scope === SessionScope.foreign
             ? []
             : [permissionRequest(event.properties, cwd, toolInputs)];
+        case OpencodeEventType.todoUpdated:
+          return scope === SessionScope.own
+            ? [
+                {
+                  type: "task_list",
+                  entries: taskEntriesOf(event.properties.todos),
+                },
+              ]
+            : [];
         default:
           return [];
       }

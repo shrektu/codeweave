@@ -16,6 +16,7 @@ import {
   type SessionState,
   type TurnRouteEntry,
 } from "./sessionReducer";
+import { TaskStatus, type TaskEntry } from "./taskList";
 import { usageTotalsOf } from "./usageLedger";
 import { ProviderId } from "./types";
 
@@ -689,5 +690,71 @@ describe("session reducer: proposed diffs of a permission", () => {
       state: "expired",
       proposedDiffs: [DIFF],
     });
+  });
+});
+
+describe("session reducer: task lists", () => {
+  const PLAN: readonly TaskEntry[] = [
+    { content: "Read the code", status: TaskStatus.completed },
+    { content: "Run the tests", status: TaskStatus.inProgress },
+  ];
+
+  it("appends one snapshot per distinct list in arrival order", () => {
+    const state = reduceAll([
+      { type: "task_list", entries: PLAN },
+      {
+        type: "task_list",
+        entries: [{ content: "Read the code", status: TaskStatus.completed }],
+      },
+    ]);
+
+    expect(state.taskLists).toEqual([
+      { seq: 0, entries: PLAN },
+      {
+        seq: 1,
+        entries: [{ content: "Read the code", status: TaskStatus.completed }],
+      },
+    ]);
+    expect(state.nextSeq).toBe(2);
+  });
+
+  it("ignores an identical consecutive list", () => {
+    const state = reduceAll([
+      { type: "task_list", entries: PLAN },
+      { type: "task_list", entries: PLAN },
+    ]);
+
+    expect(state.taskLists).toEqual([{ seq: 0, entries: PLAN }]);
+    expect(state.nextSeq).toBe(1);
+  });
+
+  it("keeps an empty list after a non-empty one", () => {
+    const state = reduceAll([
+      { type: "task_list", entries: PLAN },
+      { type: "task_list", entries: [] },
+    ]);
+
+    expect(state.taskLists).toEqual([
+      { seq: 0, entries: PLAN },
+      { seq: 1, entries: [] },
+    ]);
+  });
+
+  it("ignores an empty list before any snapshot", () => {
+    const state = reduceAll([{ type: "task_list", entries: [] }]);
+
+    expect(state.taskLists).toEqual([]);
+    expect(state.nextSeq).toBe(0);
+  });
+
+  it("keeps task lists out of the turn log", () => {
+    const state = reduceAll([
+      { type: "task_list", entries: PLAN },
+      { type: "turn_end", stopReason: "end_turn" },
+    ]);
+
+    expect(state.turnLog).toEqual([]);
+    expect(state.previousTurnLog).toEqual([]);
+    expect(state.taskLists).toEqual([{ seq: 0, entries: PLAN }]);
   });
 });

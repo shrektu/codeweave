@@ -3,6 +3,7 @@ import { PROVIDER_IMAGE_INPUT } from "../domain/attachments";
 import type { TokenCounts } from "../domain/events";
 import { isRunOpen } from "../domain/flowState";
 import { LimitPeriod } from "../domain/limitWindows";
+import { PROVIDER_TASK_LIST } from "../domain/taskList";
 import { emptyUsageLedger } from "../domain/usageLedger";
 import {
   DefinitionSource,
@@ -109,6 +110,7 @@ export function storedSessionView(stored: StoredSession): SessionView {
     activeProvider: stored.provider,
     messages: [...stored.messages],
     toolCalls: [...stored.toolCalls],
+    taskLists: [...stored.taskLists],
     permissions: [],
     limits: [],
     lastTurn: stored.lastTurn,
@@ -121,6 +123,7 @@ export function storedSessionView(stored: StoredSession): SessionView {
     orchestrate: stored.orchestrate,
     imageInput: PROVIDER_IMAGE_INPUT[stored.provider],
     canCompact: false,
+    taskListSupport: PROVIDER_TASK_LIST[stored.provider],
     prompts: [...stored.prompts],
   };
 }
