@@ -287,6 +287,7 @@ it("second_close_swaps_worktree_under_open_dialog", async () => {
       "This session ran in a worktree on branch-b at /work/b-wt.",
     ),
   ).toBeNull();
+  expect(await screen.findByText("Worktree removed.")).toBeTruthy();
 
   fireEvent.click(
     within(screen.getByRole("dialog", { name: "Worktree cleanup" })).getByRole(
