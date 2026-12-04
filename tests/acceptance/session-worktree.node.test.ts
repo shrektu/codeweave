@@ -59,6 +59,7 @@ const PLAN: readonly PlanEntry[] = [
   { content: "Read the code", status: "completed", priority: "high" },
   { content: "Write the change", status: "in_progress", priority: "medium" },
 ];
+const LITERAL_LINE_ENDINGS = ["core.autocrlf", "false"] as const;
 const ISOLATED_GIT_ENV: Readonly<Record<string, string>> = {
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
@@ -81,6 +82,7 @@ async function createRepo(dir: string): Promise<void> {
   await git(dir, ["config", "user.name", "Test"]);
   await git(dir, ["config", "user.email", "test@example.com"]);
   await git(dir, ["config", "commit.gpgsign", "false"]);
+  await git(dir, ["config", ...LITERAL_LINE_ENDINGS]);
   await writeFile(join(dir, "a.txt"), "one\n");
   await writeFile(join(dir, "b.txt"), "bee\n");
   await git(dir, ["add", "-A"]);
@@ -142,6 +144,7 @@ function branchNameOf(view: SessionView): string {
 
 interface WorktreeRigOptions {
   readonly resolveGh?: () => string | null;
+  readonly platform?: NodeJS.Platform;
 }
 
 let root: string;
@@ -166,6 +169,7 @@ async function openWorktreeRig(
   return openRig({
     accounts: [ACCOUNT_A],
     resolveGh: options.resolveGh ?? (() => null),
+    ...(options.platform === undefined ? {} : { platform: options.platform }),
   });
 }
 
@@ -370,7 +374,10 @@ it("publish_runs_gh_pr_create", async () => {
     stdout: "https://github.com/acme/project/pull/7\n",
   });
   fakes.push(fake);
-  const rig = await openWorktreeRig({ resolveGh: () => fake.path });
+  const rig = await openWorktreeRig({
+    resolveGh: () => fake.path,
+    platform: process.platform,
+  });
   const bare = await addOrigin();
   const view = await startInWorktree(rig);
   await commitFile(view.cwd, "feature.txt", "feature\n", "Feature work");
@@ -407,7 +414,10 @@ it("publish_surfaces_gh_stderr", async () => {
     exitCode: 1,
   });
   fakes.push(fake);
-  const rig = await openWorktreeRig({ resolveGh: () => fake.path });
+  const rig = await openWorktreeRig({
+    resolveGh: () => fake.path,
+    platform: process.platform,
+  });
   await addOrigin();
   const view = await startInWorktree(rig);
   await commitFile(view.cwd, "feature.txt", "feature\n", "Feature work");
@@ -858,6 +868,7 @@ function pairedFlowsAndSessions(rig: BackendRig): {
     newId: () => "unused",
     now: () => RIG_NOW_MS,
     resolveGh: () => null,
+    platform: process.platform,
     liveSessionCwds: () => [],
     guard: () => Promise.resolve(),
     beforeRemove: () => Promise.resolve(),

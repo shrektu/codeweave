@@ -145,6 +145,7 @@ function removeHarness(
       newId: () => "unused",
       now: () => 1,
       resolveGh: () => null,
+      platform: process.platform,
       liveSessionCwds: () => liveCwds,
       guard: () => Promise.resolve(),
       beforeRemove: () => Promise.resolve(),
@@ -345,6 +346,7 @@ function serviceWith(
     newId,
     now: () => 1,
     resolveGh: () => null,
+    platform: process.platform,
     liveSessionCwds: () => [],
     guard: () => Promise.resolve(),
     beforeRemove: () => Promise.resolve(),
@@ -881,5 +883,80 @@ describe("safety ref head lookup", () => {
     expect(updates).toEqual([
       `update-ref refs/codeweave/sessions/01234567/head ${listedHead}`,
     ]);
+  });
+});
+
+const SHIM = "C:\\Users\\jane\\scoop\\shims\\gh.cmd";
+const COMSPEC = "C:\\Windows\\System32\\cmd.exe";
+const PR_URL = "https://github.com/acme/project/pull/7";
+
+interface ExecCall {
+  readonly file: string;
+  readonly args: readonly string[];
+  readonly windowsVerbatimArguments: boolean | undefined;
+}
+
+function publishService(calls: ExecCall[]): SessionWorktrees {
+  const exec: ExecText = (file, args, options) => {
+    calls.push({
+      file,
+      args,
+      windowsVerbatimArguments: options?.windowsVerbatimArguments,
+    });
+    if (file !== "git") {
+      return Promise.resolve(`${PR_URL}\n`);
+    }
+    return Promise.resolve(
+      args.includes("get-url") ? `${REMOTE_GITHUB_SSH}\n` : "",
+    );
+  };
+  return createSessionWorktrees({
+    flowWorktrees: createFlowWorktrees({ exec }),
+    exec,
+    file: registryFile,
+    newId: () => "unused",
+    now: () => 1,
+    resolveGh: () => SHIM,
+    platform: "win32",
+    comSpec: COMSPEC,
+    liveSessionCwds: () => [],
+    guard: () => Promise.resolve(),
+    beforeRemove: () => Promise.resolve(),
+    delay: () => Promise.resolve(),
+  });
+}
+
+describe("publish through a Windows gh shim", () => {
+  it("publish_runs_gh_cmd_shim_through_cmd", async () => {
+    const calls: ExecCall[] = [];
+    await seed([sessionRecord(worktreeDir, BRANCH, BASE, dir)]);
+
+    const result = await publishService(calls).publish(worktreeDir);
+
+    expect(result).toEqual({ kind: "pullRequest", url: PR_URL });
+    expect(calls.at(-1)).toEqual({
+      file: COMSPEC,
+      args: [
+        "/d",
+        "/s",
+        "/c",
+        `""${SHIM}" "pr" "create" "--base" "main" "--head" "${BRANCH}" "--fill""`,
+      ],
+      windowsVerbatimArguments: true,
+    });
+  });
+
+  it("publish_rejects_branch_cmd_cannot_quote", async () => {
+    const calls: ExecCall[] = [];
+    await seed([
+      sessionRecord(worktreeDir, "codeweave/session-%PATH%", BASE, dir),
+    ]);
+
+    await expect(
+      publishService(calls).publish(worktreeDir),
+    ).rejects.toMatchObject({
+      code: IpcErrorCode.VALIDATION,
+    });
+    expect(calls.map((call) => call.file)).not.toContain(COMSPEC);
   });
 });

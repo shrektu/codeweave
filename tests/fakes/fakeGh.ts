@@ -20,6 +20,10 @@ export interface FakeGh {
 }
 
 const SCRIPT_MODE = 0o755;
+const WINDOWS_PLATFORM: NodeJS.Platform = "win32";
+const SCRIPT_NAME = "gh";
+const WINDOWS_SCRIPT_NAME = "gh.js";
+const WINDOWS_SHIM_NAME = "gh.cmd";
 
 function scriptText(recordFile: string, options: FakeGhOptions): string {
   return [
@@ -33,14 +37,28 @@ function scriptText(recordFile: string, options: FakeGhOptions): string {
   ].join("\n");
 }
 
+function shimText(scriptPath: string): string {
+  return [
+    "@echo off",
+    `"${process.execPath}" "${scriptPath}" %*`,
+    "exit /b %ERRORLEVEL%",
+    "",
+  ].join("\r\n");
+}
+
 export async function createFakeGh(
   options: FakeGhOptions = {},
 ): Promise<FakeGh> {
   const dir = await mkdtemp(join(tmpdir(), "cw-fake-gh-"));
   const recordFile = join(dir, "calls.jsonl");
-  const path = join(dir, "gh");
-  await writeFile(path, scriptText(recordFile, options));
-  await chmod(path, SCRIPT_MODE);
+  const windows = process.platform === WINDOWS_PLATFORM;
+  const scriptPath = join(dir, windows ? WINDOWS_SCRIPT_NAME : SCRIPT_NAME);
+  await writeFile(scriptPath, scriptText(recordFile, options));
+  await chmod(scriptPath, SCRIPT_MODE);
+  const path = windows ? join(dir, WINDOWS_SHIM_NAME) : scriptPath;
+  if (windows) {
+    await writeFile(path, shimText(scriptPath));
+  }
   return {
     path,
     calls: async () => {

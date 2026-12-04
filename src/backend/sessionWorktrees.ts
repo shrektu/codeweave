@@ -28,6 +28,7 @@ import {
   WORKTREE_REMOVE_RETRY_MS,
 } from "./constants";
 import type { ExecText } from "./exec";
+import { buildGhCommand } from "./ghCommand";
 import type {
   FlowWorktree,
   FlowWorktrees,
@@ -43,6 +44,8 @@ export interface SessionWorktreesDeps {
   readonly newId: () => string;
   readonly now: () => number;
   readonly resolveGh: () => string | null;
+  readonly platform: NodeJS.Platform;
+  readonly comSpec?: string | undefined;
   readonly liveSessionCwds: () => readonly {
     readonly id: string;
     readonly cwd: string;
@@ -645,21 +648,28 @@ async function createPullRequest(
   gh: string,
   record: SessionWorktreeView,
 ): Promise<string> {
+  const command = buildGhCommand({
+    executable: gh,
+    args: [
+      "pr",
+      "create",
+      "--base",
+      record.baseBranch,
+      "--head",
+      record.branch,
+      "--fill",
+    ],
+    platform: deps.platform,
+    comSpec: deps.comSpec,
+  });
   let output: string;
   try {
-    output = await deps.exec(
-      gh,
-      [
-        "pr",
-        "create",
-        "--base",
-        record.baseBranch,
-        "--head",
-        record.branch,
-        "--fill",
-      ],
-      { cwd: record.path },
-    );
+    output = await deps.exec(command.command, command.args, {
+      cwd: record.path,
+      ...(command.windowsVerbatimArguments === undefined
+        ? {}
+        : { windowsVerbatimArguments: command.windowsVerbatimArguments }),
+    });
   } catch (error) {
     throw new IpcError(IpcErrorCode.CONFLICT, ghFailureMessage(error));
   }

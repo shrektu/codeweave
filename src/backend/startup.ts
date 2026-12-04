@@ -847,6 +847,8 @@ export async function startBackend(deps: BackendDeps): Promise<Backend> {
     newId: () => randomUUID(),
     now: () => deps.now(),
     resolveGh,
+    platform: deps.platform,
+    comSpec: deps.parentEnv.ComSpec,
     liveSessionCwds: () =>
       sessions
         .mainViews()
