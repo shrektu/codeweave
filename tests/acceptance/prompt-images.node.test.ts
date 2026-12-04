@@ -43,6 +43,7 @@ import {
   fakeProbes,
   fakeSessionHistory,
   fakeSessionPool,
+  fakeSessionWorktrees,
   fakeTerminals,
 } from "../fakes/fakeSessions";
 import { fakeSecrets } from "../fakes/fakeVault";
@@ -415,6 +416,7 @@ async function handlerRig(attachments: AttachmentStore): Promise<HandlerRig> {
     attachments,
     files: fakeFileCompletion(),
     commands: fakeSlashCommands(),
+    worktrees: fakeSessionWorktrees(),
     inspectWorktree: (dir) => Promise.resolve({ isRepo: false, cwd: dir }),
     flowRuns: fakeFlowRuns(),
     orchestrator: fakeOrchestrator(),

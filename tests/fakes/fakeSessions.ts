@@ -3,6 +3,7 @@ import type { LimitProbeService } from "../../src/backend/limitProbe";
 import type { SessionService } from "../../src/backend/session";
 import type { SessionHistory } from "../../src/backend/sessionHistory";
 import type { SessionPool } from "../../src/backend/sessionPool";
+import type { SessionWorktrees } from "../../src/backend/sessionWorktrees";
 import type { TerminalService } from "../../src/backend/terminal/service";
 
 export function fakeSessions(
@@ -73,6 +74,22 @@ export function fakeSessionHistory(
     truncate: () => Promise.resolve(null),
     flush: () => Promise.resolve(),
     ...overrides,
+  };
+}
+
+export function fakeSessionWorktrees(): SessionWorktrees {
+  return {
+    create: () => Promise.reject(new Error("not available in this test")),
+    discard: () => Promise.reject(new Error("not available in this test")),
+    protectHeads: () => Promise.resolve(),
+    info: () => Promise.reject(new Error("not available in this test")),
+    status: () => Promise.reject(new Error("not available in this test")),
+    remove: () => Promise.reject(new Error("not available in this test")),
+    merge: () => Promise.reject(new Error("not available in this test")),
+    finishMerge: () => Promise.reject(new Error("not available in this test")),
+    abortMerge: () => Promise.reject(new Error("not available in this test")),
+    publish: () => Promise.reject(new Error("not available in this test")),
+    repoInfo: () => Promise.reject(new Error("not available in this test")),
   };
 }
 

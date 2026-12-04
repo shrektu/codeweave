@@ -56,6 +56,14 @@ export function fakeHandlers(
     "terminal/ack": unavailable,
     "terminal/detach": unavailable,
     "terminal/close": unavailable,
+    "git/repoInfo": unavailable,
+    "worktree/info": unavailable,
+    "worktree/status": unavailable,
+    "worktree/remove": unavailable,
+    "worktree/merge": unavailable,
+    "worktree/finishMerge": unavailable,
+    "worktree/abortMerge": unavailable,
+    "worktree/publish": unavailable,
     ...overrides,
   };
 }

@@ -21,6 +21,7 @@ import {
   fakeProbes,
   fakeSessionHistory,
   fakeSessionPool,
+  fakeSessionWorktrees,
   fakeTerminals,
 } from "../fakes/fakeSessions";
 import { fakeAttachmentStore } from "../fakes/fakeAttachmentStore";
@@ -104,6 +105,7 @@ function handlersFor(cwd: string): ReturnType<typeof createHandlers> {
     ...fakeSecrets(cwd),
     userData: cwd,
     homeDir: tmpdir(),
+    worktrees: fakeSessionWorktrees(),
     broadcast: vi.fn(),
     sessions: fakeSessionPool(),
     history: fakeSessionHistory(),

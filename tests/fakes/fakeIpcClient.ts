@@ -42,16 +42,19 @@ import type {
   ModelCatalog,
   PermissionView,
   PromptView,
+  RepoInfoView,
   RestorePlanView,
   RewindResultView,
   SessionHistoryEntry,
   SessionView,
+  SessionWorktreeView,
   SettingsView,
   Snapshot,
   StoredSession,
   SwitchLogEntryView,
   TerminalView,
   ToolCallView,
+  WorktreeStatusView,
 } from "../../src/shared/views";
 import type { VaultStatus } from "../../src/shared/vault";
 
@@ -297,6 +300,46 @@ export function makeSession(overrides: Partial<SessionView> = {}): SessionView {
     taskListSupport: true,
     prompts: [],
     createdAt: 0,
+    ...overrides,
+  };
+}
+
+export function makeWorktree(
+  overrides: Partial<SessionWorktreeView> = {},
+): SessionWorktreeView {
+  return {
+    path: "/home/user/project/.worktrees/project-cw-1a2b3c4d",
+    branch: "codeweave/session-1a2b3c4d",
+    baseBranch: "main",
+    baseCommit: "abc1234",
+    projectRoot: "/home/user/project",
+    createdAt: 1_700_000_000_000,
+    safetyRef: "refs/codeweave/sessions/1a2b3c4d",
+    ...overrides,
+  };
+}
+
+export function makeWorktreeStatus(
+  overrides: Partial<WorktreeStatusView> = {},
+): WorktreeStatusView {
+  return {
+    worktree: makeWorktree(),
+    dirtyFiles: [],
+    unmergedCommits: [],
+    liveSessionIds: [],
+    ghAvailable: false,
+    ...overrides,
+  };
+}
+
+export function makeRepoInfo(
+  overrides: Partial<RepoInfoView> = {},
+): RepoInfoView {
+  return {
+    root: "/home/user/project",
+    currentBranch: "main",
+    branches: ["main"],
+    dirty: false,
     ...overrides,
   };
 }

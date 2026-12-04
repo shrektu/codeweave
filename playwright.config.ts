@@ -20,6 +20,7 @@ export default defineConfig({
     "permissionModes.spec.ts",
     "noFolderStart.spec.ts",
     "taskList.spec.ts",
+    "sessionWorktree.spec.ts",
   ],
   timeout: TEST_TIMEOUT_MS,
   workers: 1,

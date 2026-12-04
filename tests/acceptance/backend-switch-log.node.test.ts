@@ -11,6 +11,7 @@ import {
   fakeProbes,
   fakeSessionHistory,
   fakeSessionPool,
+  fakeSessionWorktrees,
   fakeTerminals,
 } from "../fakes/fakeSessions";
 import { fakeAttachmentStore } from "../fakes/fakeAttachmentStore";
@@ -50,6 +51,7 @@ it("switch_log_list_skips_malformed_lines", async () => {
     ...fakeSecrets(userData),
     userData,
     homeDir: tmpdir(),
+    worktrees: fakeSessionWorktrees(),
     broadcast: vi.fn(),
     sessions: fakeSessionPool(),
     history: fakeSessionHistory(),

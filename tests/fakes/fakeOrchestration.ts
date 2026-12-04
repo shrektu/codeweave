@@ -14,6 +14,7 @@ import type {
 import type {
   FlowWorktree,
   FlowWorktrees,
+  WorktreeCreateOptions,
 } from "../../src/backend/flowWorktrees";
 import type { OrchestratorFlowDeps } from "../../src/backend/orchestrator/flowControl";
 import type { FlowRunView, SessionView } from "../../src/shared/views";
@@ -220,6 +221,34 @@ export class FakeWorktrees implements FlowWorktrees {
       branch: `codeweave/${runId}`,
       base: "base",
     };
+  }
+
+  async createFrom(
+    projectCwd: string,
+    options: WorktreeCreateOptions,
+  ): Promise<FlowWorktree> {
+    this.log.push(`createFrom:${options.id}`);
+    await this.createGate;
+    return {
+      runId: options.id,
+      projectRoot: projectCwd,
+      path: `/work/.worktrees/${options.id}`,
+      branch: options.branch,
+      base: "base",
+    };
+  }
+
+  listBranches(): Promise<string[]> {
+    return Promise.resolve(["main"]);
+  }
+
+  currentBranch(): Promise<string | null> {
+    return Promise.resolve("main");
+  }
+
+  discard(worktree: FlowWorktree): Promise<void> {
+    this.log.push(`discard:${worktree.runId}`);
+    return Promise.resolve();
   }
 
   async commitAll(

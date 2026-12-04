@@ -420,6 +420,16 @@ pre.diff {
   white-space: nowrap;
 }
 
+.session-head .worktree {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--label-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .session-head .phase {
   margin-left: auto;
 }

@@ -437,3 +437,176 @@ describe("resolveProjectRoot", () => {
     });
   });
 });
+
+describe("createFrom base", () => {
+  const PROJECT = join("/work", "proj");
+  const COMMIT = "b".repeat(40);
+
+  it("uses_the_given_base_and_branch", async () => {
+    const added = join("/work", ".worktrees", "proj-cw-my-id");
+    const { exec, commands } = fakeGit({
+      "rev-parse --show-toplevel": "/work/proj\n",
+      "rev-parse --verify --quiet refs/heads/topic^{commit}": `${COMMIT}\n`,
+      [`worktree add -b feature/login ${added} ${COMMIT}`]: "",
+    });
+
+    const worktree = await createFlowWorktrees({ exec }).createFrom(
+      join(PROJECT, "sub"),
+      {
+        id: "my-id",
+        branch: "feature/login",
+        baseRef: "topic",
+        requireClean: false,
+      },
+    );
+
+    expect(worktree).toEqual({
+      runId: "my-id",
+      projectRoot: PROJECT,
+      path: added,
+      branch: "feature/login",
+      base: COMMIT,
+    });
+    expect(commands).not.toContain("status --porcelain");
+  });
+
+  it("rejects_an_unknown_base_branch", async () => {
+    const { exec, commands } = fakeGit({
+      "rev-parse --show-toplevel": "/work/proj\n",
+      "rev-parse --verify --quiet refs/heads/nope^{commit}": EXIT_ONE,
+    });
+
+    await expect(
+      createFlowWorktrees({ exec }).createFrom(PROJECT, {
+        id: "my-id",
+        branch: "feature/login",
+        baseRef: "nope",
+        requireClean: false,
+      }),
+    ).rejects.toMatchObject({
+      code: IpcErrorCode.VALIDATION,
+      message: "Unknown base branch: nope",
+    });
+    expect(commands.some((command) => command.startsWith("worktree add"))).toBe(
+      false,
+    );
+  });
+});
+
+describe("createFrom dirty check", () => {
+  const PROJECT = join("/work", "proj");
+
+  it("still_refuses_a_dirty_project_when_required", async () => {
+    const { exec, commands } = fakeGit({
+      "rev-parse --show-toplevel": "/work/proj\n",
+      "status --porcelain": " M a.txt\n",
+    });
+
+    await expect(
+      createFlowWorktrees({ exec }).createFrom(PROJECT, {
+        id: "my-id",
+        branch: "feature/login",
+        baseRef: null,
+        requireClean: true,
+      }),
+    ).rejects.toMatchObject({ code: IpcErrorCode.CONFLICT });
+    expect(commands.some((command) => command.startsWith("worktree add"))).toBe(
+      false,
+    );
+  });
+
+  it("skips_the_dirty_check_when_not_required", async () => {
+    const added = join("/work", ".worktrees", "proj-cw-01234567");
+    const { exec } = fakeGit({
+      "rev-parse --show-toplevel": "/work/proj\n",
+      "rev-parse HEAD": `${SHA}\n`,
+      [`worktree add -b feature/login ${added} ${SHA}`]: "",
+    });
+
+    const worktree = await createFlowWorktrees({ exec }).createFrom(PROJECT, {
+      id: "01234567",
+      branch: "feature/login",
+      baseRef: null,
+      requireClean: false,
+    });
+
+    expect(worktree.base).toBe(SHA);
+  });
+});
+
+describe("branches", () => {
+  it("listBranches_is_sorted", async () => {
+    const { exec } = fakeGit({
+      "for-each-ref --format=%(refname:short) refs/heads": "zeta\nalpha\nmid\n",
+    });
+
+    expect(
+      await createFlowWorktrees({ exec }).listBranches("/work/proj"),
+    ).toEqual(["alpha", "mid", "zeta"]);
+  });
+
+  it("currentBranch_is_null_when_detached", async () => {
+    const detached = createFlowWorktrees({
+      exec: fakeGit({ "symbolic-ref --short -q HEAD": EXIT_ONE }).exec,
+    });
+    const onBranch = createFlowWorktrees({
+      exec: fakeGit({ "symbolic-ref --short -q HEAD": "main\n" }).exec,
+    });
+
+    expect(await detached.currentBranch("/work/proj")).toBeNull();
+    expect(await onBranch.currentBranch("/work/proj")).toBe("main");
+  });
+});
+
+describe("discard prune hook", () => {
+  const PROJECT_ROOT = "/work/proj";
+  const BEFORE_PRUNE_EVENT = `beforePrune ${PROJECT_ROOT}`;
+  const PRUNE_EVENT = "worktree prune";
+  const WORKTREE: FlowWorktree = {
+    runId: "run-1",
+    projectRoot: PROJECT_ROOT,
+    path: "/work/wt-run-1",
+    branch: "codeweave/flow-run-1",
+    base: SHA,
+  };
+
+  function discardFakes(): FakeGit {
+    return fakeGit({
+      "worktree list --porcelain": "",
+      "worktree remove --force /work/wt-run-1": "",
+      [PRUNE_EVENT]: "",
+      "branch -D codeweave/flow-run-1": "",
+    });
+  }
+
+  it("flow_prune_calls_before_prune_first", async () => {
+    const { exec, commands } = discardFakes();
+    const worktrees = createFlowWorktrees({
+      exec,
+      beforePrune: (projectRoot) => {
+        commands.push(`beforePrune ${projectRoot}`);
+        return Promise.resolve();
+      },
+    });
+
+    await worktrees.discard(WORKTREE);
+
+    expect(commands.indexOf(BEFORE_PRUNE_EVENT)).toBeGreaterThanOrEqual(0);
+    expect(commands.indexOf(BEFORE_PRUNE_EVENT)).toBeLessThan(
+      commands.indexOf(PRUNE_EVENT),
+    );
+  });
+
+  it("still_prunes_when_before_prune_fails", async () => {
+    const { exec, commands } = discardFakes();
+    const worktrees = createFlowWorktrees({
+      exec,
+      beforePrune: () => Promise.reject(new Error("protect exploded")),
+    });
+
+    await worktrees.discard(WORKTREE);
+
+    expect(commands).toContain(PRUNE_EVENT);
+    expect(commands).toContain("branch -D codeweave/flow-run-1");
+  });
+});

@@ -1,20 +1,47 @@
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 
+import type { SessionWorktreeView } from "../../shared/views";
 import {
   createFakeIpcClient,
   makeAccount,
   makeHistoryEntry,
   makePermission,
+  makeRepoInfo,
   makeSession,
   makeSnapshot,
+  makeWorktree,
+  makeWorktreeStatus,
   readyState,
   renderWithServices,
   staticStore,
+  type FakeIpcClient,
 } from "../../../tests/fakes/fakeIpcClient";
 import { Sidebar } from "./Sidebar";
 
 afterEach(cleanup);
+
+function itemLabelled(label: string): HTMLElement {
+  const nav = screen.getByRole("navigation", { name: "Sessions" });
+  const item = within(nav).getByText(label).closest("li");
+  if (!(item instanceof HTMLElement)) {
+    throw new Error(`no session item for ${label}`);
+  }
+  return item;
+}
+
+function requestsOf(client: FakeIpcClient, method: string): unknown[] {
+  return client.requests
+    .filter((request) => request.method === method)
+    .map((request) => request.params);
+}
 
 it("renders_sessions_newest_first_with_badges_and_statuses", () => {
   const client = createFakeIpcClient();
@@ -156,4 +183,127 @@ it("merged_list_orders_snapshot_and_history_by_recency", () => {
   expect(labels[0]).toContain("new");
   expect(labels[1]).toContain("Middle task");
   expect(labels[2]).toContain("old");
+});
+
+function secondCloseClient(): {
+  readonly client: FakeIpcClient;
+  readonly store: ReturnType<typeof staticStore>;
+  readonly resolveB: () => void;
+} {
+  const client = createFakeIpcClient();
+  const worktreeA = makeWorktree({
+    path: "/work/a-wt",
+    branch: "branch-a",
+    projectRoot: "/work/a",
+  });
+  const worktreeB = makeWorktree({
+    path: "/work/b-wt",
+    branch: "branch-b",
+    projectRoot: "/work/b",
+  });
+  const infoB = Promise.withResolvers<SessionWorktreeView | null>();
+  client.respond("session/close", { closed: true });
+  client.on("worktree/info", (params) =>
+    params.cwd === "/work/a" ? Promise.resolve(worktreeA) : infoB.promise,
+  );
+  client.on("worktree/status", (params) =>
+    Promise.resolve(
+      makeWorktreeStatus({
+        worktree: params.path === worktreeA.path ? worktreeA : worktreeB,
+        dirtyFiles: params.path === worktreeA.path ? ["a.txt"] : ["b.txt"],
+      }),
+    ),
+  );
+  client.respond("git/repoInfo", makeRepoInfo());
+  client.respond("worktree/remove", { removed: true });
+  const store = staticStore(
+    readyState(
+      makeSnapshot({
+        sessions: [
+          makeSession({
+            id: "s-a",
+            cwd: "/work/a",
+            phase: { phase: "stopped" },
+          }),
+          makeSession({
+            id: "s-b",
+            cwd: "/work/b",
+            phase: { phase: "stopped" },
+          }),
+        ],
+      }),
+    ),
+  );
+  return {
+    client,
+    store,
+    resolveB: () => {
+      infoB.resolve(worktreeB);
+    },
+  };
+}
+
+async function openAConfirm(): Promise<void> {
+  fireEvent.click(
+    within(itemLabelled("a")).getByRole("button", { name: "Close session" }),
+  );
+  expect(
+    await screen.findByText(
+      "This session ran in a worktree on branch-a at /work/a-wt.",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Remove worktree" }));
+  expect(await screen.findByText("Discard uncommitted work?")).toBeTruthy();
+  expect(screen.getByText("a.txt")).toBeTruthy();
+}
+
+it("second_close_swaps_worktree_under_open_dialog", async () => {
+  const { client, store, resolveB } = secondCloseClient();
+  renderWithServices(
+    <Sidebar onManageAccounts={() => undefined} />,
+    client,
+    store,
+  );
+
+  await openAConfirm();
+
+  fireEvent.click(
+    within(itemLabelled("b")).getByRole("button", { name: "Close session" }),
+  );
+  await act(async () => {
+    resolveB();
+    await Promise.resolve();
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Remove and discard" }));
+
+  await waitFor(() => {
+    expect(requestsOf(client, "worktree/remove")).toEqual([
+      { path: "/work/a-wt", discard: true },
+    ]);
+  });
+  expect(
+    screen.queryByText(
+      "This session ran in a worktree on branch-b at /work/b-wt.",
+    ),
+  ).toBeNull();
+  expect(await screen.findByText("Worktree removed.")).toBeTruthy();
+
+  fireEvent.click(
+    within(screen.getByRole("dialog", { name: "Worktree cleanup" })).getByRole(
+      "button",
+      { name: "Close" },
+    ),
+  );
+
+  expect(
+    await screen.findByText(
+      "This session ran in a worktree on branch-b at /work/b-wt.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText("Discard uncommitted work?")).toBeNull();
+  expect(screen.getByRole("button", { name: "Remove worktree" })).toBeTruthy();
+  expect(requestsOf(client, "worktree/status")).toContainEqual({
+    path: "/work/b-wt",
+  });
 });

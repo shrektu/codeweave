@@ -1,4 +1,4 @@
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, GitBranch } from "lucide-react";
 import { useEffect, useRef, useState, type JSX } from "react";
 
 import { PROVIDER_IMAGE_INPUT } from "../../domain/attachments";
@@ -11,6 +11,7 @@ import type {
   FlowRunView,
   FlowsList,
   PromptView,
+  RepoInfoView,
   RotationPhaseView,
   RewindResultView,
   SessionView,
@@ -38,15 +39,18 @@ import { resolvePromptText } from "../slashCommands";
 import type { AppState } from "../store";
 import { useAsyncAction, type AsyncAction } from "../useAsyncAction";
 import { useRecentFolders } from "../useRecentFolders";
+import { useSessionWorktree } from "../useSessionWorktree";
 
 import { Composer } from "./Composer";
 import { ContextMeter } from "./ContextMeter";
+import { Icon } from "./Icon";
 import { PathField } from "./PathField";
 import { PlanApprovalSlot } from "./PlanCard";
 import { PromptInput } from "./PromptInput";
 import { RewindDialog, rewindReportSummary } from "./RewindDialog";
 import { StreamEntry, streamItems } from "./StreamEntry";
 import { UsageSummary } from "./UsageSummary";
+import { WORKTREE_STRINGS } from "./worktreeStrings";
 
 const IDENTITY_SEPARATOR = " · ";
 const NO_ACCOUNT_LABEL = "—";
@@ -142,6 +146,17 @@ interface NodeChoice {
 interface PendingStart {
   cwd: string;
   choices: NodeChoice[];
+  repo: RepoInfoView | null;
+}
+
+function defaultBaseBranch(repo: RepoInfoView): string | null {
+  return repo.currentBranch ?? repo.branches[0] ?? null;
+}
+
+function selectedBaseBranch(repo: RepoInfoView, chosen: string): string | null {
+  return chosen !== "" && repo.branches.includes(chosen)
+    ? chosen
+    : defaultBaseBranch(repo);
 }
 
 const NO_CHOICE = "";
@@ -273,8 +288,10 @@ function StartPrompt({ draft }: { draft: StartDraft }): JSX.Element {
   const recent = useRecentFolders();
   const [pending, setPending] = useState<PendingStart | null>(null);
   const [chosen, setChosen] = useState(NO_CHOICE);
+  const [chosenBase, setChosenBase] = useState(NO_CHOICE);
   const [picked, setPicked] = useState<SelectableProvider | null>(null);
   const [orchestrate, setOrchestrate] = useState(false);
+  const [useWorktree, setUseWorktree] = useState(false);
   const providers = distinctProviders(state.snapshot?.accounts ?? []);
   const provider = providers.find((id) => id === picked) ?? providers[0];
   const startProvider =
@@ -287,20 +304,24 @@ function StartPrompt({ draft }: { draft: StartDraft }): JSX.Element {
       : PROVIDER_LABELS[startProvider];
   const orchestrateBlocked = provider === ProviderId.gemini;
   const orchestrating = orchestrate && !orchestrateBlocked;
+  const worktreeEnabled = useWorktree && !orchestrating;
 
   const startSession = async (
     cwd: string | undefined,
     flowRef: FlowRef | undefined,
+    baseBranch: string | undefined,
   ): Promise<void> => {
     const started = await client.request("session/start", {
       ...(cwd === undefined ? {} : { cwd }),
       ...(provider === undefined ? {} : { provider }),
       ...(flowRef === undefined ? {} : { flowRef }),
       ...(orchestrating ? { orchestrate: true } : {}),
+      ...(baseBranch === undefined ? {} : { worktree: { baseBranch } }),
     });
     store.activateSession(started.id);
     setPending(null);
     setChosen(NO_CHOICE);
+    setChosenBase(NO_CHOICE);
   };
 
   const listChoices = async (cwd: string): Promise<NodeChoice[]> => {
@@ -312,16 +333,35 @@ function StartPrompt({ draft }: { draft: StartDraft }): JSX.Element {
     }
   };
 
+  const readRepoInfo = async (cwd: string): Promise<RepoInfoView | null> => {
+    try {
+      return await client.request("git/repoInfo", { cwd });
+    } catch (error: unknown) {
+      console.warn("Could not read the git repository", error);
+      return null;
+    }
+  };
+
   const chooseFolder = (cwd: string): void => {
     setUnsent(null);
     void start.run(async () => {
-      const choices = orchestrating ? [] : await listChoices(cwd);
-      if (choices.length === 0) {
-        await startSession(cwd, undefined);
+      if (!worktreeEnabled) {
+        const choices = orchestrating ? [] : await listChoices(cwd);
+        if (choices.length === 0) {
+          await startSession(cwd, undefined, undefined);
+          return;
+        }
+        setChosen(NO_CHOICE);
+        setPending({ cwd, choices, repo: null });
         return;
       }
+      const [choices, repo] = await Promise.all([
+        listChoices(cwd),
+        readRepoInfo(cwd),
+      ]);
       setChosen(NO_CHOICE);
-      setPending({ cwd, choices });
+      setChosenBase(NO_CHOICE);
+      setPending({ cwd, choices, repo });
     });
   };
 
@@ -331,9 +371,20 @@ function StartPrompt({ draft }: { draft: StartDraft }): JSX.Element {
     }
     const choice =
       chosen === NO_CHOICE ? undefined : pending.choices[Number(chosen)];
+    const base =
+      pending.repo === null
+        ? null
+        : selectedBaseBranch(pending.repo, chosenBase);
     setUnsent(null);
-    void start.run(() => startSession(pending.cwd, choice?.flowRef));
+    void start.run(() =>
+      startSession(pending.cwd, choice?.flowRef, base ?? undefined),
+    );
   };
+
+  const pendingBase =
+    pending !== null && pending.repo !== null
+      ? selectedBaseBranch(pending.repo, chosenBase)
+      : null;
 
   return (
     <div className="empty-state">
@@ -377,6 +428,25 @@ function StartPrompt({ draft }: { draft: StartDraft }): JSX.Element {
         providerLabel={providerLabel}
         imageInput={imageInput}
       />
+      {!orchestrating && (
+        <>
+          <label className="field">
+            <input
+              type="checkbox"
+              checked={useWorktree}
+              aria-describedby="worktree-hint"
+              onChange={(event) => {
+                setUseWorktree(event.target.checked);
+                setPending(null);
+              }}
+            />
+            {WORKTREE_STRINGS.startToggle}
+          </label>
+          <p id="worktree-hint" className="empty">
+            {WORKTREE_STRINGS.startHint}
+          </p>
+        </>
+      )}
       <PathField
         value={null}
         kind="folder"
@@ -388,25 +458,56 @@ function StartPrompt({ draft }: { draft: StartDraft }): JSX.Element {
       />
       {pending !== null && (
         <>
-          <label className="field">
-            Flow node
-            <select
-              value={chosen}
-              onChange={(event) => {
-                setChosen(event.target.value);
-              }}
-            >
-              <option value={NO_CHOICE}>None</option>
-              {pending.choices.map((choice, index) => (
-                <option
-                  key={`${choice.flowRef.flowId}/${choice.flowRef.nodeId}`}
-                  value={index.toString()}
+          {worktreeEnabled &&
+            (pending.repo !== null ? (
+              <label className="field">
+                {WORKTREE_STRINGS.baseBranchLabel}
+                <select
+                  aria-label={WORKTREE_STRINGS.baseBranchLabel}
+                  value={pendingBase ?? ""}
+                  onChange={(event) => {
+                    setChosenBase(event.target.value);
+                  }}
                 >
-                  {choice.label}
-                </option>
-              ))}
-            </select>
-          </label>
+                  {pending.repo.branches.map((branch) => (
+                    <option key={branch} value={branch}>
+                      {branch}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <p className="empty">{WORKTREE_STRINGS.notRepoNote}</p>
+            ))}
+          {worktreeEnabled &&
+            pending.repo !== null &&
+            pending.repo.dirty &&
+            pendingBase !== null && (
+              <p className="empty">
+                {WORKTREE_STRINGS.dirtyCheckoutNote(pendingBase)}
+              </p>
+            )}
+          {pending.choices.length > 0 && (
+            <label className="field">
+              Flow node
+              <select
+                value={chosen}
+                onChange={(event) => {
+                  setChosen(event.target.value);
+                }}
+              >
+                <option value={NO_CHOICE}>None</option>
+                {pending.choices.map((choice, index) => (
+                  <option
+                    key={`${choice.flowRef.flowId}/${choice.flowRef.nodeId}`}
+                    value={index.toString()}
+                  >
+                    {choice.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <button
             type="button"
             className="btn pri"
@@ -561,6 +662,7 @@ function SessionBody({
 }: SessionBodyProps): JSX.Element {
   const { client } = useApp();
   const stop = useAsyncAction();
+  const worktree = useSessionWorktree(session.cwd);
   const live = isSessionLive(session);
   const unsentText = unsentTextFor(draft.unsent, session.id);
   const unsentAttachments = unsentAttachmentsFor(draft.unsent, session.id);
@@ -587,6 +689,16 @@ function SessionBody({
     <>
       <div className="session-head">
         <span className="cwd">{session.cwd}</span>
+        {worktree !== null && (
+          <span
+            className="worktree"
+            aria-label={WORKTREE_STRINGS.headerBranchLabel}
+            title={`${WORKTREE_STRINGS.headerPathLabel}: ${worktree.path}`}
+          >
+            <Icon icon={GitBranch} />
+            {worktree.branch}
+          </span>
+        )}
         <SessionIdentity session={session} accounts={accounts} />
         <ContextMeter
           usage={session.contextUsage}

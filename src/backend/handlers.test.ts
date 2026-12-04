@@ -25,6 +25,7 @@ import {
   fakeProbes,
   fakeSessionHistory,
   fakeSessionPool,
+  fakeSessionWorktrees,
   fakeTerminals,
 } from "../../tests/fakes/fakeSessions";
 import { fakeSlashCommands } from "../../tests/fakes/fakeSlashCommands";
@@ -845,6 +846,7 @@ async function handlersWithFlowRuns(
     attachments: fakeAttachmentStore(),
     files: fakeFileCompletion(),
     commands: fakeSlashCommands(),
+    worktrees: fakeSessionWorktrees(),
     inspectWorktree: (cwd) => Promise.resolve({ isRepo: false, cwd }),
     flowRuns,
     orchestrator: fakeOrchestrator(),

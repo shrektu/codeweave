@@ -17,6 +17,7 @@ import {
   fakeProbes,
   fakeSessionHistory,
   fakeSessionPool,
+  fakeSessionWorktrees,
   fakeTerminals,
 } from "../fakes/fakeSessions";
 import { fakeSecrets } from "../fakes/fakeVault";
@@ -67,6 +68,7 @@ async function rig(
     ...fakeSecrets(userData),
     userData,
     homeDir: tmpdir(),
+    worktrees: fakeSessionWorktrees(),
     broadcast: vi.fn(),
     sessions: fakeSessionPool(),
     history: fakeSessionHistory(),

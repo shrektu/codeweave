@@ -2,6 +2,7 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { MergeStatus, type MergeOutcome } from "../domain/types";
+import { isProtectedPath } from "../domain/pathScope";
 import { IpcError, IpcErrorCode } from "../shared/protocol";
 
 import {
@@ -15,10 +16,13 @@ import {
   FLOW_WORKTREES_DIR,
   GIT_BINARY,
   GIT_REGULAR_MODE_PREFIX,
+  LINE_BREAK,
   MERGE_STAGE_OURS,
   MERGE_STAGE_THEIRS,
   NUL_BYTE,
   NUL_CHAR,
+  PORCELAIN_BRANCH_PREFIX,
+  PORCELAIN_WORKTREE_PREFIX,
 } from "./constants";
 import type { ExecText } from "./exec";
 import { normalizeGitRoot } from "./worktree";
@@ -36,6 +40,20 @@ export type WorktreeGuard = (
   worktreePath: string,
 ) => Promise<void>;
 
+export interface WorktreeCreateOptions {
+  readonly id: string;
+  readonly branch: string;
+  readonly baseRef: string | null;
+  readonly requireClean: boolean;
+}
+
+export interface WorktreeDestinationInput {
+  readonly worktreesDir: string;
+  readonly realWorktreesDir: string;
+  readonly protectedPaths: readonly string[];
+  readonly platform: NodeJS.Platform;
+}
+
 export interface FlowWorktrees {
   resolveProjectRoot(cwd: string): Promise<string>;
   create(
@@ -43,6 +61,13 @@ export interface FlowWorktrees {
     runId: string,
     guard?: WorktreeGuard,
   ): Promise<FlowWorktree>;
+  createFrom(
+    projectCwd: string,
+    options: WorktreeCreateOptions,
+    guard?: WorktreeGuard,
+  ): Promise<FlowWorktree>;
+  listBranches(projectRoot: string): Promise<string[]>;
+  currentBranch(projectRoot: string): Promise<string | null>;
   commitAll(worktree: FlowWorktree, message: string): Promise<string | null>;
   diff(worktree: FlowWorktree): Promise<string>;
   workingDiff(cwd: string): Promise<string>;
@@ -51,6 +76,7 @@ export interface FlowWorktrees {
   finishMerge(worktree: FlowWorktree): Promise<MergeOutcome>;
   abortMerge(worktree: FlowWorktree): Promise<void>;
   remove(worktree: FlowWorktree): Promise<void>;
+  discard(worktree: FlowWorktree): Promise<void>;
 }
 
 type Git = (dir: string, args: readonly string[]) => Promise<string>;
@@ -58,7 +84,6 @@ type Git = (dir: string, args: readonly string[]) => Promise<string>;
 const GIT_EXIT_FALSE = 1;
 const WORKTREE_PLACEMENT_MESSAGE =
   "The worktree was not created inside the worktrees directory";
-const LINE_BREAK = /\r?\n/;
 const UNTRACKED_FILES_HEADING = "Untracked files:";
 
 function exitCode(error: unknown): number | undefined {
@@ -222,6 +247,20 @@ export async function isLinkEntry(entry: string): Promise<boolean> {
   }
 }
 
+export async function isUnsafeWorktreeDestination(
+  input: WorktreeDestinationInput,
+): Promise<boolean> {
+  return (
+    (await isLinkEntry(input.worktreesDir)) ||
+    isProtectedPath(
+      input.realWorktreesDir,
+      input.protectedPaths,
+      input.platform,
+    ) ||
+    isProtectedPath(input.worktreesDir, input.protectedPaths, input.platform)
+  );
+}
+
 async function assertWorktreePlacement(
   worktreesDir: string,
   worktreePath: string,
@@ -234,9 +273,6 @@ async function assertWorktreePlacement(
     throw new IpcError(IpcErrorCode.VALIDATION, WORKTREE_PLACEMENT_MESSAGE);
   }
 }
-
-const PORCELAIN_WORKTREE_PREFIX = "worktree ";
-const PORCELAIN_BRANCH_PREFIX = "branch refs/heads/";
 
 async function registeredPath(
   git: Git,
@@ -269,9 +305,17 @@ async function attempt(
   }
 }
 
+type BeforePrune = (projectRoot: string) => Promise<void>;
+
+interface CreateHooks {
+  readonly guard: WorktreeGuard | undefined;
+  readonly beforePrune: BeforePrune | undefined;
+}
+
 async function discardWorktree(
   git: Git,
   worktree: FlowWorktree,
+  beforePrune: BeforePrune | undefined,
 ): Promise<void> {
   const root = worktree.projectRoot;
   let registered = worktree.path;
@@ -281,32 +325,41 @@ async function discardWorktree(
   await attempt(registered, () =>
     git(root, ["worktree", "remove", "--force", registered]),
   );
+  await attempt(root, async () => {
+    await beforePrune?.(root);
+  });
   await attempt(root, () => git(root, ["worktree", "prune"]));
   await attempt(worktree.branch, () =>
     git(root, ["branch", "-D", worktree.branch]),
   );
 }
 
-async function create(
+async function createFrom(
   git: Git,
   projectCwd: string,
-  runId: string,
-  guard?: WorktreeGuard,
+  options: WorktreeCreateOptions,
+  hooks: CreateHooks,
 ): Promise<FlowWorktree> {
+  const { guard, beforePrune } = hooks;
   const projectRoot = await resolveProjectRoot(git, projectCwd);
-  if (await isDirty(git, projectRoot)) {
+  if (options.requireClean && (await isDirty(git, projectRoot))) {
     throw new IpcError(
       IpcErrorCode.CONFLICT,
       "The project has uncommitted changes",
     );
   }
-  const base = await head(git, projectRoot);
-  const branch = `${FLOW_BRANCH_PREFIX}${runId}`;
-  const dir = worktreePath(projectRoot, runId);
+  const base = await resolveBase(git, projectRoot, options.baseRef);
+  const dir = worktreePath(projectRoot, options.id);
   const worktreesDir = path.dirname(dir);
   await guard?.(worktreesDir, dir);
-  await git(projectRoot, ["worktree", "add", "-b", branch, dir, base]);
-  const worktree = { runId, projectRoot, path: dir, branch, base };
+  await git(projectRoot, ["worktree", "add", "-b", options.branch, dir, base]);
+  const worktree = {
+    runId: options.id,
+    projectRoot,
+    path: dir,
+    branch: options.branch,
+    base,
+  };
   if (guard === undefined) {
     return worktree;
   }
@@ -314,10 +367,70 @@ async function create(
     await guard(worktreesDir, dir);
     await assertWorktreePlacement(worktreesDir, dir);
   } catch (error) {
-    await discardWorktree(git, worktree);
+    await discardWorktree(git, worktree, beforePrune);
     throw error;
   }
   return worktree;
+}
+
+async function resolveBase(
+  git: Git,
+  projectRoot: string,
+  baseRef: string | null,
+): Promise<string> {
+  if (baseRef === null) {
+    return head(git, projectRoot);
+  }
+  try {
+    const resolved = (
+      await git(projectRoot, [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        `refs/heads/${baseRef}^{commit}`,
+      ])
+    ).trim();
+    if (resolved !== "") {
+      return resolved;
+    }
+  } catch (error) {
+    if (exitCode(error) !== GIT_EXIT_FALSE) {
+      throw error;
+    }
+  }
+  throw new IpcError(
+    IpcErrorCode.VALIDATION,
+    `Unknown base branch: ${baseRef}`,
+  );
+}
+
+async function listBranches(git: Git, projectRoot: string): Promise<string[]> {
+  const output = await git(projectRoot, [
+    "for-each-ref",
+    "--format=%(refname:short)",
+    "refs/heads",
+  ]);
+  return output
+    .split(LINE_BREAK)
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .sort();
+}
+
+async function currentBranch(
+  git: Git,
+  projectRoot: string,
+): Promise<string | null> {
+  try {
+    return (
+      await git(projectRoot, ["symbolic-ref", "--short", "-q", "HEAD"])
+    ).trim();
+  } catch (error) {
+    if (exitCode(error) === GIT_EXIT_FALSE) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 async function commitAll(
@@ -428,11 +541,30 @@ async function remove(git: Git, worktree: FlowWorktree): Promise<void> {
 
 export function createFlowWorktrees(deps: {
   readonly exec: ExecText;
+  readonly beforePrune?: BeforePrune;
 }): FlowWorktrees {
   const git: Git = (dir, args) => deps.exec(GIT_BINARY, ["-C", dir, ...args]);
   return {
     resolveProjectRoot: (cwd) => resolveProjectRoot(git, cwd),
-    create: (projectCwd, runId, guard) => create(git, projectCwd, runId, guard),
+    create: (projectCwd, runId, guard) =>
+      createFrom(
+        git,
+        projectCwd,
+        {
+          id: runId,
+          branch: `${FLOW_BRANCH_PREFIX}${runId}`,
+          baseRef: null,
+          requireClean: true,
+        },
+        { guard, beforePrune: deps.beforePrune },
+      ),
+    createFrom: (projectCwd, options, guard) =>
+      createFrom(git, projectCwd, options, {
+        guard,
+        beforePrune: deps.beforePrune,
+      }),
+    listBranches: (projectRoot) => listBranches(git, projectRoot),
+    currentBranch: (projectRoot) => currentBranch(git, projectRoot),
     commitAll: (worktree, message) => commitAll(git, worktree, message),
     diff: (worktree) => diff(git, worktree),
     workingDiff: (cwd) => workingDiff(git, cwd),
@@ -441,5 +573,6 @@ export function createFlowWorktrees(deps: {
     finishMerge: (worktree) => finishMerge(git, worktree),
     abortMerge: (worktree) => abortMerge(git, worktree),
     remove: (worktree) => remove(git, worktree),
+    discard: (worktree) => discardWorktree(git, worktree, deps.beforePrune),
   };
 }
