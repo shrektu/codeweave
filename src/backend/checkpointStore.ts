@@ -1,6 +1,4 @@
-import { createHash } from "node:crypto";
 import {
-  access,
   mkdir,
   readdir,
   readFile,
@@ -8,8 +6,6 @@ import {
   rm,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
-
-import { z } from "zod";
 
 import {
   OVERWRITABLE_SKIP_REASONS,
@@ -24,19 +20,27 @@ import type {
   RestoreReportView,
 } from "../shared/views";
 
+import {
+  DEFAULT_FS,
+  hashText,
+  readIndex,
+  storeSnapshot,
+  storeText,
+  unknownReasonOf,
+  writeIndex,
+  type CheckpointFs,
+} from "./checkpointFiles";
 import { replaceFileAtomically } from "./atomicFile";
 import type { PositionedEdit } from "./editedFiles";
 import {
   planRestore,
   reverseApply,
   rewindTargets,
-  CheckpointEntrySchema,
   type BlobRef,
   type CheckpointEntry,
 } from "./checkpointPlan";
 import {
   CHECKPOINT_BLOBS_DIR,
-  CHECKPOINT_INDEX_FILE,
   STORAGE_VERSION,
 } from "./constants";
 import {
@@ -52,21 +56,12 @@ import { computeFileDiff } from "./fileDiff";
 import { isInside } from "./flows";
 import { KeyedMutex } from "./keyedMutex";
 import { realLocation } from "./permissionScope";
-import { readValidated, StorageCorruptError, writeAtomic } from "./storage";
+import { writeAtomic } from "./storage";
 import { SESSION_ID_SCHEMA } from "./sessionHistory";
 
 const INVALID_SESSION_ID_MESSAGE = "Invalid session id";
-const JSON_INDENT = 2;
-const HASH_ALGORITHM = "sha256";
 const EMPTY_TEXT = "";
 const NANOSECONDS_PER_SECOND = 1_000_000_000n;
-
-const CheckpointIndexSchema = z.strictObject({
-  version: z.literal(STORAGE_VERSION),
-  nextOrder: z.int(),
-  entries: z.array(CheckpointEntrySchema),
-});
-type CheckpointIndex = z.infer<typeof CheckpointIndexSchema>;
 
 export type PositionedDiffListener = (
   sessionId: string,
@@ -76,6 +71,7 @@ export type PositionedDiffListener = (
 
 export interface CheckpointStoreDeps {
   readonly dir: string;
+  readonly fs?: CheckpointFs;
   readonly maxSessionBytes: number;
   readonly protectedPaths: () => Promise<readonly string[]>;
   readonly onPositionedDiff?: PositionedDiffListener;
@@ -102,22 +98,6 @@ export interface CheckpointStore {
   ): Promise<RestoreReportView>;
   fold(sessionId: string, promptSeq: number, intoSeq: number): Promise<void>;
   flush(): Promise<void>;
-}
-
-function emptyIndex(): CheckpointIndex {
-  return { version: STORAGE_VERSION, nextOrder: 0, entries: [] };
-}
-
-function hashText(text: string): string {
-  return createHash(HASH_ALGORITHM).update(text, "utf8").digest("hex");
-}
-
-function unknownReasonOf(
-  kind: typeof SnapshotKind.binary | typeof SnapshotKind.tooLarge,
-): RestoreSkipReason {
-  return kind === SnapshotKind.binary
-    ? RestoreSkipReason.binary
-    : RestoreSkipReason.tooLarge;
 }
 
 function omissionReason(omitted: DiffOmission): RestoreSkipReason {
@@ -242,6 +222,7 @@ function inferredLateReadOf(
 
 async function correctedChain(
   sessionDir: string,
+  fs: CheckpointFs,
   chain: readonly CheckpointEntry[],
   edit: CheckpointEdit,
   afterText: string,
@@ -271,13 +252,13 @@ async function correctedChain(
       if (reversed?.text == null) {
         break;
       }
-      before = await storeText(sessionDir, reversed.text);
+      before = await storeText(sessionDir, fs, reversed.text);
       chainExact = chainExact && reversed.exact;
       beforeExact = entry.beforeExact && chainExact;
     }
     corrected.set(entry.order, {
       before,
-      after: await storeText(sessionDir, text),
+      after: await storeText(sessionDir, fs, text),
       beforeExact,
     });
     if (keepsMissingBefore(entry)) {
@@ -295,6 +276,7 @@ interface LateReadCorrection {
 
 async function correctLateReads(
   sessionDir: string,
+  fs: CheckpointFs,
   entries: readonly CheckpointEntry[],
   edit: CheckpointEdit,
   after: BlobRef,
@@ -308,7 +290,13 @@ async function correctLateReads(
     return { entries, changed: [] };
   }
   const afterText = await readBlobText(sessionDir, after.hash);
-  const corrected = await correctedChain(sessionDir, chain, edit, afterText);
+  const corrected = await correctedChain(
+    sessionDir,
+    fs,
+    chain,
+    edit,
+    afterText,
+  );
   const uncorrected = new Set(
     chain
       .filter((entry) => !corrected.has(entry.order))
@@ -337,67 +325,6 @@ async function correctLateReads(
     };
   });
   return { entries: next, changed };
-}
-
-async function fileExists(file: string): Promise<boolean> {
-  try {
-    await access(file);
-    return true;
-  } catch (error) {
-    if (isMissingError(error)) {
-      return false;
-    }
-    throw error;
-  }
-}
-
-async function readIndex(sessionDir: string): Promise<CheckpointIndex> {
-  const file = join(sessionDir, CHECKPOINT_INDEX_FILE);
-  try {
-    const stored = await readValidated(file, CheckpointIndexSchema);
-    return stored ?? emptyIndex();
-  } catch (error) {
-    if (error instanceof StorageCorruptError) {
-      console.error(`the checkpoint index of ${sessionDir} is corrupt`, error);
-      return emptyIndex();
-    }
-    throw error;
-  }
-}
-
-async function writeIndex(
-  sessionDir: string,
-  index: CheckpointIndex,
-): Promise<void> {
-  await mkdir(sessionDir, { recursive: true });
-  await writeAtomic(
-    join(sessionDir, CHECKPOINT_INDEX_FILE),
-    JSON.stringify(index, null, JSON_INDENT),
-  );
-}
-
-async function storeText(sessionDir: string, text: string): Promise<BlobRef> {
-  const hash = hashText(text);
-  const blobsDir = join(sessionDir, CHECKPOINT_BLOBS_DIR);
-  await mkdir(blobsDir, { recursive: true });
-  const file = join(blobsDir, hash);
-  if (!(await fileExists(file))) {
-    await writeAtomic(file, text);
-  }
-  return { kind: "stored", hash, bytes: Buffer.byteLength(text, "utf8") };
-}
-
-async function storeSnapshot(
-  sessionDir: string,
-  snapshot: FileSnapshot,
-): Promise<BlobRef> {
-  if (snapshot.kind === SnapshotKind.text) {
-    return storeText(sessionDir, snapshot.text);
-  }
-  if (snapshot.kind === SnapshotKind.missing) {
-    return { kind: "missing" };
-  }
-  return { kind: "unknown", reason: unknownReasonOf(snapshot.kind) };
 }
 
 function currentRefOf(snapshot: FileSnapshot): BlobRef {
@@ -432,6 +359,7 @@ function latestEntryFor(
 
 async function computeBefore(
   sessionDir: string,
+  fs: CheckpointFs,
   edit: CheckpointEdit,
   afterSnapshot: FileSnapshot,
   entries: readonly CheckpointEntry[],
@@ -446,7 +374,7 @@ async function computeBefore(
         : EMPTY_TEXT;
     const beforeText = reverseApply(edit.diff.patch, afterText);
     if (beforeText !== null) {
-      return storeText(sessionDir, beforeText);
+      return storeText(sessionDir, fs, beforeText);
     }
   }
   const latest = latestEntryFor(entries, edit.diff.path);
@@ -606,6 +534,7 @@ function settleAfter(
 
 async function recordStep(
   sessionDir: string,
+  fs: CheckpointFs,
   edit: CheckpointEdit,
   settledAfter: Promise<SettledSnapshot>,
   maxSessionBytes: number,
@@ -623,7 +552,7 @@ async function recordStep(
     return [];
   }
   const afterSnapshot = settled.snapshot;
-  const after = await storeSnapshot(sessionDir, afterSnapshot.snapshot);
+  const after = await storeSnapshot(sessionDir, fs, afterSnapshot.snapshot);
   const lateReadOf =
     edit.lateReadOf ??
     inferredLateReadOf(
@@ -634,6 +563,7 @@ async function recordStep(
     );
   const correction = await correctLateReads(
     sessionDir,
+    fs,
     index.entries,
     edit,
     after,
@@ -649,8 +579,14 @@ async function recordStep(
   const beforeExact = exact !== null;
   const before =
     exact === null
-      ? await computeBefore(sessionDir, edit, afterSnapshot.snapshot, entries)
-      : await storeText(sessionDir, exact);
+      ? await computeBefore(
+          sessionDir,
+          fs,
+          edit,
+          afterSnapshot.snapshot,
+          entries,
+        )
+      : await storeText(sessionDir, fs, exact);
   const patch = "patch" in edit.diff ? edit.diff.patch : undefined;
   const entry: CheckpointEntry = {
     editKey: edit.editKey,
@@ -669,7 +605,7 @@ async function recordStep(
   };
   const entriesWithNew = [...entries, entry];
   const evicted = evictOldest(entriesWithNew, maxSessionBytes);
-  await writeIndex(sessionDir, {
+  await writeIndex(sessionDir, fs, {
     version: STORAGE_VERSION,
     nextOrder: index.nextOrder + 1,
     entries: evicted,
@@ -772,6 +708,7 @@ async function applyAction(
 
 interface RestoreStepInput {
   readonly sessionDir: string;
+  readonly fs: CheckpointFs;
   readonly sessionId: string;
   readonly promptSeq: number;
   readonly overwrite: readonly string[];
@@ -781,7 +718,7 @@ interface RestoreStepInput {
 async function restoreStep(
   input: RestoreStepInput,
 ): Promise<RestoreReportView> {
-  const { sessionDir, sessionId, promptSeq, overwrite } = input;
+  const { sessionDir, fs, sessionId, promptSeq, overwrite } = input;
   const index = await readIndex(sessionDir);
   const paths = candidatePaths(index.entries, promptSeq);
   const plan = planRestore({
@@ -823,13 +760,14 @@ async function restoreStep(
   const remaining = index.entries.filter(
     (entry) => entry.promptSeq < promptSeq,
   );
-  await writeIndex(sessionDir, { ...index, entries: remaining });
+  await writeIndex(sessionDir, fs, { ...index, entries: remaining });
   await collectGarbage(sessionDir, remaining);
   return { restored, deleted, skipped };
 }
 
 async function foldStep(
   sessionDir: string,
+  fs: CheckpointFs,
   promptSeq: number,
   intoSeq: number,
 ): Promise<void> {
@@ -840,7 +778,7 @@ async function foldStep(
   const entries = index.entries.map((entry) =>
     entry.promptSeq >= promptSeq ? { ...entry, promptSeq: intoSeq } : entry,
   );
-  await writeIndex(sessionDir, { ...index, entries });
+  await writeIndex(sessionDir, fs, { ...index, entries });
 }
 
 async function planStep(
@@ -863,6 +801,7 @@ async function planStep(
 export function createCheckpointStore(
   deps: CheckpointStoreDeps,
 ): CheckpointStore {
+  const fs = deps.fs ?? DEFAULT_FS;
   const mutex = new KeyedMutex();
   const active = new Set<Promise<unknown>>();
 
@@ -896,6 +835,7 @@ export function createCheckpointStore(
       return run(sessionId, async (sessionDir) => {
         const corrected = await recordStep(
           sessionDir,
+          fs,
           edit,
           settled,
           deps.maxSessionBytes,
@@ -949,6 +889,7 @@ export function createCheckpointStore(
       run(sessionId, (sessionDir) =>
         restoreStep({
           sessionDir,
+          fs,
           sessionId,
           promptSeq,
           overwrite,
@@ -956,7 +897,9 @@ export function createCheckpointStore(
         }),
       ),
     fold: (sessionId, promptSeq, intoSeq) =>
-      run(sessionId, (sessionDir) => foldStep(sessionDir, promptSeq, intoSeq)),
+      run(sessionId, (sessionDir) =>
+        foldStep(sessionDir, fs, promptSeq, intoSeq),
+      ),
     async flush(): Promise<void> {
       while (active.size > 0) {
         await Promise.allSettled([...active]);

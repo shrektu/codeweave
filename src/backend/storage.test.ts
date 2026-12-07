@@ -13,9 +13,13 @@ import {
 
 import {
   createJsonStore,
+  renameWithRetry,
   StorageCorruptError,
+  writeAtomic,
   type SettingsFile,
 } from "./storage";
+
+const EXPECTED_RENAME_ATTEMPTS = 8;
 
 const account: Account = {
   id: "acc-1",
@@ -437,5 +441,51 @@ describe("readSwitchLog", () => {
       expect.anything(),
     );
     warn.mockRestore();
+  });
+});
+
+function errnoError(code: string): Error {
+  return Object.assign(new Error(`${code}: rename failed`), { code });
+}
+
+describe("rename retry", () => {
+  it("rename_retries_transient_windows_errors", async () => {
+    const rename = vi
+      .fn<(from: string, to: string) => Promise<void>>()
+      .mockRejectedValueOnce(errnoError("EBUSY"))
+      .mockRejectedValueOnce(errnoError("EACCES"))
+      .mockResolvedValueOnce(undefined);
+
+    await expect(renameWithRetry("a", "b", rename)).resolves.toBeUndefined();
+
+    expect(rename).toHaveBeenCalledTimes(3);
+  });
+
+  it("windows_rename_eperm_gives_up_after_bounded_attempts", async () => {
+    const rename = vi
+      .fn<(from: string, to: string) => Promise<void>>()
+      .mockRejectedValue(errnoError("EPERM"));
+    const target = join(await makeTempDir(), "target.json");
+
+    await expect(
+      writeAtomic(target, "{}", {
+        rename: (from, to) => renameWithRetry(from, to, rename),
+      }),
+    ).rejects.toMatchObject({ code: "EPERM" });
+
+    expect(rename).toHaveBeenCalledTimes(EXPECTED_RENAME_ATTEMPTS);
+    expect(await readdir(join(target, ".."))).toEqual([]);
+  });
+
+  it("rename_non_transient_error_not_retried", async () => {
+    const rename = vi
+      .fn<(from: string, to: string) => Promise<void>>()
+      .mockRejectedValue(errnoError("ENOSPC"));
+
+    await expect(renameWithRetry("a", "b", rename)).rejects.toMatchObject({
+      code: "ENOSPC",
+    });
+
+    expect(rename).toHaveBeenCalledTimes(1);
   });
 });

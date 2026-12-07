@@ -28,6 +28,11 @@ import { ApiAccountSchema, AllowRuleSchema } from "../shared/views";
 
 import {
   ACCOUNTS_FILE,
+  RENAME_RETRY_ATTEMPTS,
+  RENAME_RETRY_BACKOFF_FACTOR,
+  RENAME_RETRY_BASE_DELAY_MS,
+  RENAME_RETRY_MAX_DELAY_MS,
+  RENAME_TRANSIENT_ERRNO_CODES,
   SETTINGS_FILE,
   STORAGE_VERSION,
   SWITCH_LOG_FILE,
@@ -208,15 +213,60 @@ export async function readValidated<T>(
   return parsed.data;
 }
 
+function isTransientRenameError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    RENAME_TRANSIENT_ERRNO_CODES.includes(error.code)
+  );
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+export type RenameFn = (from: string, to: string) => Promise<void>;
+
+export async function renameWithRetry(
+  from: string,
+  to: string,
+  renameFile: RenameFn,
+): Promise<void> {
+  let delayMs = RENAME_RETRY_BASE_DELAY_MS;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await renameFile(from, to);
+      return;
+    } catch (error) {
+      if (attempt >= RENAME_RETRY_ATTEMPTS || !isTransientRenameError(error)) {
+        throw error;
+      }
+      await delay(delayMs);
+      delayMs = Math.min(
+        delayMs * RENAME_RETRY_BACKOFF_FACTOR,
+        RENAME_RETRY_MAX_DELAY_MS,
+      );
+    }
+  }
+}
+
+export interface WriteAtomicOptions {
+  readonly mode?: number;
+  readonly rename?: RenameFn;
+}
+
 export async function writeAtomic(
   file: string,
   content: string | Uint8Array,
-  options?: { readonly mode: number },
+  options?: WriteAtomicOptions,
 ): Promise<void> {
   const temp = `${file}.${randomUUID()}${TEMP_FILE_SUFFIX}`;
   try {
-    await writeFile(temp, content, options);
-    await rename(temp, file);
+    await writeFile(temp, content, { mode: options?.mode });
+    await (options?.rename ?? rename)(temp, file);
   } catch (error) {
     await rm(temp, { force: true });
     throw error;

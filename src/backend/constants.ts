@@ -119,6 +119,15 @@ export const VAULT_CRYPTO_TIMEOUT_MS = 120_000;
 export const KEY_DECRYPT_RETRY_INTERVAL_MS = 5000;
 export const STORAGE_VERSION = 1;
 export const TEMP_FILE_SUFFIX = ".tmp";
+export const RENAME_RETRY_ATTEMPTS = 8;
+export const RENAME_RETRY_BASE_DELAY_MS = 10;
+export const RENAME_RETRY_BACKOFF_FACTOR = 2;
+export const RENAME_RETRY_MAX_DELAY_MS = 200;
+export const RENAME_TRANSIENT_ERRNO_CODES: readonly string[] = [
+  "EPERM",
+  "EACCES",
+  "EBUSY",
+];
 
 export const AGENT_STOP_GRACE_MS = 5000;
 export const PROBE_INTERVAL_MS = 5 * 60 * 1000;
