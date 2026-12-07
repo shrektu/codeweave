@@ -5,6 +5,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  rename,
   rm,
   stat,
   symlink,
@@ -29,6 +30,7 @@ import {
   type CheckpointStore,
 } from "../../src/backend/checkpointStore";
 import type { CheckpointEntry } from "../../src/backend/checkpointPlan";
+import { CHECKPOINT_INDEX_FILE } from "../../src/backend/constants";
 import { PermissionProfile, ProviderId } from "../../src/domain/types";
 import { emptyUsageLedger } from "../../src/domain/usageLedger";
 import type {
@@ -42,6 +44,7 @@ const SESSION_ID = "11111111-1111-4111-8111-111111111111";
 const MAX_SESSION_BYTES = 1024 * 1024;
 const SCRIPT_MODE = 0o755;
 const PERMISSION_MASK = 0o777;
+const TRANSIENT_RENAME_FAILURES = 2;
 
 let dir = "";
 let work = "";
@@ -834,3 +837,43 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     }
   },
 );
+
+it("windows_rename_eperm_keeps_every_checkpoint_entry", async () => {
+  let failuresLeft = TRANSIENT_RENAME_FAILURES;
+  const windowsStore = createCheckpointStore({
+    dir: join(dir, "windows-checkpoints"),
+    maxSessionBytes: MAX_SESSION_BYTES,
+    protectedPaths: () => Promise.resolve([]),
+    fs: {
+      rename: async (from, to) => {
+        if (to.endsWith(CHECKPOINT_INDEX_FILE) && failuresLeft > 0) {
+          failuresLeft -= 1;
+          throw Object.assign(
+            new Error(
+              `EPERM: operation not permitted, rename '${from}' -> '${to}'`,
+            ),
+            { code: "EPERM" },
+          );
+        }
+        await rename(from, to);
+      },
+    },
+  });
+  const a = join(work, "a.txt");
+  const b = join(work, "b.txt");
+  await writeText(a, "v1\n");
+  await recordEdit(windowsStore, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, "v0\n", "v1\n"),
+  });
+  await writeText(b, "b1\n");
+  await recordEdit(windowsStore, {
+    editKey: "e-2",
+    promptSeq: 1,
+    diff: diffOf(b, null, "b1\n"),
+  });
+  await windowsStore.flush();
+
+  expect(await windowsStore.entries(SESSION_ID)).toHaveLength(2);
+});

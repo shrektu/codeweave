@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   stat,
   symlink,
@@ -44,6 +45,7 @@ const SECOND_SESSION_ID = "22222222-2222-4222-8222-222222222222";
 const DEFAULT_MAX_BYTES = 1024 * 1024;
 const SCRIPT_MODE = 0o755;
 const PERMISSION_MASK = 0o777;
+const SLOW_RENAME_MS = 20;
 
 let dir = "";
 let work = "";
@@ -1443,4 +1445,78 @@ it("late_read_correction_never_raises_exactness", async () => {
   const entries = await store.entries(SESSION_ID);
   const first = entries.find((entry) => entry.editKey === "e-1");
   expect(first?.beforeExact).toBe(false);
+});
+
+function errnoError(code: string): Error {
+  return Object.assign(new Error(`${code}: rename failed`), { code });
+}
+
+it("windows_blob_rename_eperm_keeps_entry", async () => {
+  let failed = false;
+  const windowsStore = createCheckpointStore({
+    dir: join(dir, "windows-checkpoints"),
+    maxSessionBytes: DEFAULT_MAX_BYTES,
+    protectedPaths: () => Promise.resolve([]),
+    fs: {
+      rename: async (from, to) => {
+        if (!failed && to.includes(CHECKPOINT_BLOBS_DIR)) {
+          failed = true;
+          throw errnoError("EPERM");
+        }
+        await rename(from, to);
+      },
+    },
+  });
+  const a = join(work, "a.txt");
+  await writeText(a, "v1\n");
+  await windowsStore.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, "v0\n", "v1\n"),
+    after: readStampedSnapshot(a),
+  });
+
+  const entries = await windowsStore.entries(SESSION_ID);
+  expect(failed).toBe(true);
+  expect(entries).toHaveLength(1);
+  expect(entries[0]?.after.kind).toBe("stored");
+});
+
+it("concurrent_records_keep_both_entries", async () => {
+  const slowStore = createCheckpointStore({
+    dir: join(dir, "slow-checkpoints"),
+    maxSessionBytes: DEFAULT_MAX_BYTES,
+    protectedPaths: () => Promise.resolve([]),
+    fs: {
+      rename: async (from, to) => {
+        if (to.endsWith(CHECKPOINT_INDEX_FILE)) {
+          await new Promise((resolve) => setTimeout(resolve, SLOW_RENAME_MS));
+        }
+        await rename(from, to);
+      },
+    },
+  });
+  const a = join(work, "a.txt");
+  const b = join(work, "b.txt");
+  await writeText(a, "a1\n");
+  await writeText(b, "b1\n");
+  await Promise.all([
+    slowStore.record(SESSION_ID, {
+      editKey: "e-1",
+      promptSeq: 1,
+      diff: diffOf(a, null, "a1\n"),
+      after: readStampedSnapshot(a),
+    }),
+    slowStore.record(SESSION_ID, {
+      editKey: "e-2",
+      promptSeq: 1,
+      diff: diffOf(b, null, "b1\n"),
+      after: readStampedSnapshot(b),
+    }),
+  ]);
+
+  const keys = (await slowStore.entries(SESSION_ID)).map(
+    (entry) => entry.editKey,
+  );
+  expect(keys.sort()).toEqual(["e-1", "e-2"]);
 });
