@@ -1,8 +1,10 @@
+import { posix, win32 } from "node:path";
+
 import { expect, it, vi } from "vitest";
 
 import { MAX_PRE_WRITE_SNAPSHOTS } from "./constants";
 import { SnapshotKind, type StampedSnapshot } from "./fileSnapshot";
-import { createPreWriteSnapshots } from "./preWriteSnapshots";
+import { createPreWriteSnapshots, snapshotKeyPath } from "./preWriteSnapshots";
 
 const SCOPE = "scope-1";
 const TOOL_CALL = "tool-1";
@@ -22,8 +24,12 @@ it("first_capture_wins", async () => {
     },
   });
 
-  await snapshots.capture(SCOPE, TOOL_CALL, ["/repo/a.txt"]);
-  await snapshots.capture(SCOPE, TOOL_CALL, ["/repo/a.txt"]);
+  await snapshots.capture(SCOPE, TOOL_CALL, [
+    { path: "/repo/a.txt", key: "/repo/a.txt" },
+  ]);
+  await snapshots.capture(SCOPE, TOOL_CALL, [
+    { path: "/repo/a.txt", key: "/repo/a.txt" },
+  ]);
 
   expect(reads).toEqual(["/repo/a.txt"]);
   await expect(
@@ -35,7 +41,9 @@ it("take_removes_snapshot", async () => {
   const snapshots = createPreWriteSnapshots({
     readSnapshot: () => Promise.resolve(snapshotOf("before")),
   });
-  await snapshots.capture(SCOPE, TOOL_CALL, ["/repo/a.txt"]);
+  await snapshots.capture(SCOPE, TOOL_CALL, [
+    { path: "/repo/a.txt", key: "/repo/a.txt" },
+  ]);
 
   await expect(
     snapshots.take(SCOPE, TOOL_CALL, "/repo/a.txt"),
@@ -49,7 +57,9 @@ it("read_error_yields_null", async () => {
     readSnapshot: () => Promise.reject(new Error("unreadable")),
   });
 
-  await snapshots.capture(SCOPE, TOOL_CALL, ["/repo/a.txt"]);
+  await snapshots.capture(SCOPE, TOOL_CALL, [
+    { path: "/repo/a.txt", key: "/repo/a.txt" },
+  ]);
 
   await expect(
     snapshots.take(SCOPE, TOOL_CALL, "/repo/a.txt"),
@@ -67,7 +77,11 @@ it("evicts_beyond_limit", async () => {
     (_, index) => `/repo/file-${String(index)}.txt`,
   );
 
-  await snapshots.capture(SCOPE, TOOL_CALL, paths);
+  await snapshots.capture(
+    SCOPE,
+    TOOL_CALL,
+    paths.map((path) => ({ path, key: path })),
+  );
 
   expect(snapshots.take(SCOPE, TOOL_CALL, paths[0] ?? "")).toBeUndefined();
   await expect(
@@ -79,7 +93,9 @@ it("keys_separate_tool_calls", async () => {
   const snapshots = createPreWriteSnapshots({
     readSnapshot: () => Promise.resolve(snapshotOf("before")),
   });
-  await snapshots.capture(SCOPE, "denied-call", ["/repo/a.txt"]);
+  await snapshots.capture(SCOPE, "denied-call", [
+    { path: "/repo/a.txt", key: "/repo/a.txt" },
+  ]);
 
   expect(snapshots.take(SCOPE, "other-call", "/repo/a.txt")).toBeUndefined();
   await expect(
@@ -93,7 +109,10 @@ it("windows_style_paths_are_distinct_keys", async () => {
   });
   const first = "C:\\repo\\src\\a.ts";
   const second = "C:\\repo\\src\\A.ts";
-  await snapshots.capture(SCOPE, TOOL_CALL, [first, second]);
+  await snapshots.capture(SCOPE, TOOL_CALL, [
+    { path: first, key: first },
+    { path: second, key: second },
+  ]);
 
   await expect(snapshots.take(SCOPE, TOOL_CALL, first)).resolves.toEqual(
     snapshotOf(first),
@@ -114,10 +133,12 @@ it("capture_waits_for_in_flight_read_of_same_key", async () => {
     },
   });
 
-  const first = snapshots.capture(SCOPE, TOOL_CALL, ["/repo/a.txt"]);
+  const first = snapshots.capture(SCOPE, TOOL_CALL, [
+    { path: "/repo/a.txt", key: "/repo/a.txt" },
+  ]);
   let secondSettled = false;
   const second = snapshots
-    .capture(SCOPE, TOOL_CALL, ["/repo/a.txt"])
+    .capture(SCOPE, TOOL_CALL, [{ path: "/repo/a.txt", key: "/repo/a.txt" }])
     .then(() => {
       secondSettled = true;
     });
@@ -131,4 +152,28 @@ it("capture_waits_for_in_flight_read_of_same_key", async () => {
 
   expect(secondSettled).toBe(true);
   expect(reads).toEqual(["/repo/a.txt"]);
+});
+
+it("win32_snapshot_key_ignores_drive_and_case", () => {
+  expect(snapshotKeyPath("C:\\repo", "C:\\Repo\\a.ts", win32)).toBe(
+    snapshotKeyPath("C:\\repo", "c:\\repo\\A.ts", win32),
+  );
+});
+
+it("win32_snapshot_key_normalises_separators", () => {
+  expect(snapshotKeyPath("C:\\repo", "C:/repo/src/a.ts", win32)).toBe(
+    snapshotKeyPath("C:\\repo", "C:\\repo\\src\\a.ts", win32),
+  );
+});
+
+it("win32_relative_path_resolves_against_cwd", () => {
+  expect(snapshotKeyPath("C:\\repo", "src\\a.ts", win32)).toBe(
+    snapshotKeyPath("C:\\repo", "C:\\repo\\src\\a.ts", win32),
+  );
+});
+
+it("posix_snapshot_key_is_case_sensitive", () => {
+  expect(snapshotKeyPath("/repo", "src/a.ts", posix)).not.toBe(
+    snapshotKeyPath("/repo", "src/A.ts", posix),
+  );
 });

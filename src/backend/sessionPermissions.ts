@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { resolve, type PlatformPath } from "node:path";
 
 import {
   effectiveAllowlist,
@@ -17,7 +17,11 @@ import {
   realPermissionContext,
   withRealPaths,
 } from "./permissionScope";
-import type { PreWriteSnapshots } from "./preWriteSnapshots";
+import {
+  snapshotKeyPath,
+  type PreWriteCaptureEntry,
+  type PreWriteSnapshots,
+} from "./preWriteSnapshots";
 import type { SessionServiceDeps } from "./session";
 
 export type PermissionRequest = Extract<
@@ -30,6 +34,7 @@ export interface PermissionRouterHooks {
   readonly cwd: string;
   readonly scopeId: string;
   readonly snapshots: PreWriteSnapshots;
+  readonly pathApi?: PlatformPath;
   readonly profile: () => PermissionProfile;
   readonly isPending: (requestId: string) => boolean;
   readonly answer: (requestId: string, optionId: string) => void;
@@ -37,15 +42,26 @@ export interface PermissionRouterHooks {
   readonly publish: () => void;
 }
 
-function capturePathsOf(
+function captureEntriesOf(
   event: PermissionRequest,
   cwd: string,
-): readonly string[] {
+  pathApi: PlatformPath | undefined,
+): readonly PreWriteCaptureEntry[] {
   const paths = [
     ...event.locations,
     ...(event.proposedDiffs ?? []).map((diff) => diff.path),
   ];
-  return [...new Set(paths.map((path) => resolve(cwd, path)))];
+  const entries: PreWriteCaptureEntry[] = [];
+  const seen = new Set<string>();
+  for (const path of paths) {
+    const key = snapshotKeyPath(cwd, path, pathApi);
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    entries.push({ path: resolve(cwd, path), key });
+  }
+  return entries;
 }
 
 export class PermissionRouter {
@@ -66,7 +82,7 @@ export class PermissionRouter {
       .capture(
         this.hooks.scopeId,
         event.toolCallId,
-        capturePathsOf(event, this.hooks.cwd),
+        captureEntriesOf(event, this.hooks.cwd, this.hooks.pathApi),
       )
       .catch((error: unknown) => {
         console.warn(

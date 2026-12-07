@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 
 import { afterEach, beforeEach, expect, it } from "vitest";
 
@@ -23,7 +23,7 @@ import {
   type CheckpointStore,
 } from "./checkpointStore";
 import { hashText } from "./checkpointFiles";
-import { createPreWriteSnapshots } from "./preWriteSnapshots";
+import { createPreWriteSnapshots, snapshotKeyPath } from "./preWriteSnapshots";
 import type { CheckpointEntry } from "./checkpointPlan";
 import { computeFileDiff } from "./fileDiff";
 import {
@@ -401,10 +401,11 @@ function snapshottingRecorder(reads: string[]): CheckpointRecorder {
     store,
     ownerOf: () => null,
     snapshots: createPreWriteSnapshots({
-      readSnapshot: (path) => {
-        reads.push(path);
-        return readStampedSnapshot(path);
-      },
+      readSnapshot: (path) =>
+        readStampedSnapshot(path).then((snapshot) => {
+          reads.push(path);
+          return snapshot;
+        }),
     }),
   });
 }
@@ -502,4 +503,40 @@ it("rewind_restores_file_deleted_after_late_missing_snapshot", async () => {
   expect(entries[0]?.beforeSource).toBe("derived");
   await store.restore(SESSION_ID, 0, []);
   expect(await readFile(a, "utf8")).toBe("v0\n");
+});
+
+it("permission_snapshot_matches_completed_edit_with_different_path_spelling", async () => {
+  const a = join(work, "a.txt");
+  const snapshots = createPreWriteSnapshots({
+    readSnapshot: () => Promise.resolve(stampedOf("v0\n")),
+  });
+  const recorder = createCheckpointRecorder({
+    store,
+    ownerOf: () => null,
+    snapshots,
+    pathApi: win32,
+    readSnapshot: () => Promise.resolve(stampedOf("v1\n")),
+  });
+  const diff = diffOf(a, "v0\n", "v1\n");
+  const alternate = a.replaceAll("/", "\\").toUpperCase();
+
+  recorder.observeMain(makeView({ cwd: work }));
+  await snapshots.capture(SESSION_ID, "tc-1", [
+    { path: a, key: snapshotKeyPath(work, alternate, win32) },
+  ]);
+  recorder.observeMain(
+    makeView({
+      cwd: work,
+      toolCalls: [
+        makeToolCall({
+          toolCallId: "tc-1",
+          status: "completed",
+          diffs: [diff],
+        }),
+      ],
+    }),
+  );
+
+  const entries = await recordedEntries(1);
+  expect(entries[0]?.beforeSource).toBe("snapshot");
 });

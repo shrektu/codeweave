@@ -60,12 +60,12 @@ interface SnapshotStub {
   capture(
     scopeId: string,
     toolCallId: string,
-    paths: readonly string[],
+    entries: readonly { readonly path: string; readonly key: string }[],
   ): Promise<void>;
   take(
     scopeId: string,
     toolCallId: string,
-    path: string,
+    key: string,
   ): Promise<StampedSnapshot | null> | undefined;
   forget(scopeId: string): void;
 }
@@ -1841,7 +1841,9 @@ it("auto_answer_waits_for_recorder_started_snapshot", async () => {
   await rig.untilPrompted();
   const sessionId = rig.service.view()?.id ?? "";
   const path = join(rig.cwd, "notes.txt");
-  const recorderCapture = snapshots.capture(sessionId, "t-recorder", [path]);
+  const recorderCapture = snapshots.capture(sessionId, "t-recorder", [
+    { path, key: path },
+  ]);
   await started.promise;
 
   rig.emit({ ...snapshotRequest(rig.cwd), toolCallId: "t-recorder" });

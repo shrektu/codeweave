@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { resolve, type PlatformPath } from "node:path";
 
 import type { FileDiff } from "../domain/events";
 import type {
@@ -11,7 +11,7 @@ import type {
 import type { CheckpointStore } from "./checkpointStore";
 import { editKey } from "./editedFiles";
 import { readStampedSnapshot, type StampedSnapshot } from "./fileSnapshot";
-import type { PreWriteSnapshots } from "./preWriteSnapshots";
+import { snapshotKeyPath, type PreWriteSnapshots } from "./preWriteSnapshots";
 
 const MAIN_SCOPE = "main";
 const RUN_SCOPE = "run";
@@ -33,6 +33,7 @@ interface RecorderDeps {
   readonly store: Pick<CheckpointStore, "record">;
   readonly ownerOf: (runId: string) => string | null;
   readonly snapshots: PreWriteSnapshots;
+  readonly pathApi?: PlatformPath;
   readonly readSnapshot?: (path: string) => Promise<StampedSnapshot>;
 }
 
@@ -99,6 +100,7 @@ class Recorder implements CheckpointRecorder {
   private readonly store: Pick<CheckpointStore, "record">;
   private readonly ownerOf: (runId: string) => string | null;
   private readonly snapshots: PreWriteSnapshots;
+  private readonly pathApi: PlatformPath | undefined;
   private readonly readSnapshot: (path: string) => Promise<StampedSnapshot>;
   private readonly baselines = new Map<string, Set<string>>();
   private readonly recorded = new Map<string, Set<string>>();
@@ -111,6 +113,7 @@ class Recorder implements CheckpointRecorder {
     this.store = deps.store;
     this.ownerOf = deps.ownerOf;
     this.snapshots = deps.snapshots;
+    this.pathApi = deps.pathApi;
     this.readSnapshot = deps.readSnapshot ?? readStampedSnapshot;
   }
 
@@ -226,8 +229,11 @@ class Recorder implements CheckpointRecorder {
         continue;
       }
       this.snapshotCaptures.add(captureKey);
-      const paths = call.diffs.map((diff) => resolve(input.cwd, diff.path));
-      void this.snapshots.capture(input.scopeId, call.toolCallId, paths);
+      const entries = call.diffs.map((diff) => ({
+        path: resolve(input.cwd, diff.path),
+        key: snapshotKeyPath(input.cwd, diff.path, this.pathApi),
+      }));
+      void this.snapshots.capture(input.scopeId, call.toolCallId, entries);
     }
     for (const call of input.calls) {
       if (
@@ -262,8 +268,11 @@ class Recorder implements CheckpointRecorder {
             diff: checkpointDiffOf(diff, path),
             after: read,
             beforeSnapshot:
-              this.snapshots.take(input.scopeId, call.toolCallId, path) ??
-              Promise.resolve(null),
+              this.snapshots.take(
+                input.scopeId,
+                call.toolCallId,
+                snapshotKeyPath(input.cwd, diff.path, this.pathApi),
+              ) ?? Promise.resolve(null),
             ...(previousKey === undefined ? {} : { lateReadOf: previousKey }),
           })
           .catch((error: unknown) => {
