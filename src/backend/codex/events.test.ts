@@ -174,6 +174,7 @@ describe("codex item mapping: edits and searches", () => {
             path: "/w/renamed.ts",
             change: "modified",
             patch: "@@ -1,1 +1,1 @@\n-a\n+b",
+            moveTarget: true,
           },
           {
             path: "/w/old.ts",
@@ -208,6 +209,7 @@ describe("codex item mapping: edits and searches", () => {
         path: "/w/renamed.ts",
         change: "modified",
         patch: "@@ -1,2 +1,2 @@\n-old line\n+new line\n keep\n",
+        moveTarget: true,
       },
       {
         path: "/w/old.ts",
@@ -215,6 +217,53 @@ describe("codex item mapping: edits and searches", () => {
         omitted: "not_reported",
       },
     ]);
+  });
+
+  it("codex_move_destination_diff_is_move_target", () => {
+    const withPatch = item({
+      type: "fileChange",
+      id: "fc-move-target",
+      status: "completed",
+      changes: [
+        {
+          path: "/w/old.ts",
+          kind: { type: "update", move_path: "/w/renamed.ts" },
+          diff: "@@ -1,1 +1,1 @@\n-a\n+b",
+        },
+      ],
+    });
+    const withoutDiff = item({
+      type: "fileChange",
+      id: "fc-move-target-omitted",
+      status: "completed",
+      changes: [
+        {
+          path: "/w/old.ts",
+          kind: { type: "update", move_path: "/w/renamed.ts" },
+        },
+      ],
+    });
+
+    const [patched] = mapItemCompleted(withPatch);
+    const [omitted] = mapItemCompleted(withoutDiff);
+    if (patched?.type !== "tool_call_update") {
+      throw new Error("expected a tool call update");
+    }
+    if (omitted?.type !== "tool_call_update") {
+      throw new Error("expected a tool call update");
+    }
+    expect(patched.diffs?.[0]).toEqual({
+      path: "/w/renamed.ts",
+      change: "modified",
+      patch: "@@ -1,1 +1,1 @@\n-a\n+b",
+      moveTarget: true,
+    });
+    expect(omitted.diffs?.[0]).toEqual({
+      path: "/w/renamed.ts",
+      change: "modified",
+      omitted: "not_reported",
+      moveTarget: true,
+    });
   });
 
   it("codex_moved_update_is_not_old_side_verified", () => {

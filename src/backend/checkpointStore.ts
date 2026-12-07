@@ -21,7 +21,9 @@ import {
   confirmedSnapshotText,
   DEFAULT_FS,
   hashText,
+  moveTargetUnknownRef,
   readIndex,
+  reversibleDiffOf,
   storeSnapshot,
   storeText,
   unknownReasonOf,
@@ -220,7 +222,7 @@ async function correctedChain(
 ): Promise<ReadonlyMap<number, CorrectedRefs>> {
   const corrected = new Map<number, CorrectedRefs>();
   let text = afterText;
-  let newer: FileDiff | null = "patch" in edit.diff ? edit.diff : null;
+  let newer: FileDiff | null = reversibleDiffOf(edit.diff);
   let chainExact = true;
   for (const entry of chain) {
     if (newer === null) {
@@ -607,8 +609,9 @@ async function recordStep(
     afterSnapshot.snapshot.kind === SnapshotKind.text
       ? afterSnapshot.snapshot.text
       : EMPTY_TEXT;
+  const reversible = reversibleDiffOf(edit.diff);
   const exact =
-    "patch" in edit.diff ? exactBeforeOf(edit.diff, afterText) : null;
+    reversible === null ? null : exactBeforeOf(reversible, afterText);
   const captured = confirmedSnapshotText({
     diff: edit.diff,
     before: beforeSnapshot,
@@ -616,6 +619,7 @@ async function recordStep(
     afterText,
     exact,
   });
+  const moveBefore = moveTargetUnknownRef(edit.diff, beforeSnapshot, captured);
   let before: BlobRef;
   let beforeSource: BeforeSource;
   let beforeExact: boolean;
@@ -626,6 +630,10 @@ async function recordStep(
   ) {
     before = { kind: "missing" };
     beforeSource = BeforeSource.snapshot;
+    beforeExact = false;
+  } else if (moveBefore !== null) {
+    before = moveBefore;
+    beforeSource = BeforeSource.derived;
     beforeExact = false;
   } else if (captured !== null) {
     before = await storeText(sessionDir, fs, captured);
@@ -647,7 +655,7 @@ async function recordStep(
     beforeSource = computed.source;
     beforeExact = false;
   }
-  const patch = "patch" in edit.diff ? edit.diff.patch : undefined;
+  const patch = reversible?.patch;
   const entry: CheckpointEntry = {
     editKey: edit.editKey,
     promptSeq: edit.promptSeq,

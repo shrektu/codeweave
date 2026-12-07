@@ -24,11 +24,13 @@ export type FileDiff =
       readonly change: FileChange;
       readonly patch: string;
       readonly oldSideVerified?: true | undefined;
+      readonly moveTarget?: true | undefined;
     }
   | {
       readonly path: string;
       readonly change: FileChange;
       readonly omitted: DiffOmission;
+      readonly moveTarget?: true | undefined;
     };
 
 export interface ContextUsage {

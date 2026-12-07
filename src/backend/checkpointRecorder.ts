@@ -61,7 +61,12 @@ function pendingReadKey(sessionId: string, path: string): string {
 
 function checkpointDiffOf(diff: FileDiffView, path: string): FileDiff {
   if (!("patch" in diff)) {
-    return { path, change: diff.change, omitted: diff.omitted };
+    return {
+      path,
+      change: diff.change,
+      omitted: diff.omitted,
+      ...(diff.moveTarget === true ? { moveTarget: true as const } : {}),
+    };
   }
   return {
     path,
@@ -70,6 +75,7 @@ function checkpointDiffOf(diff: FileDiffView, path: string): FileDiff {
     ...(diff.oldSideVerified === true
       ? { oldSideVerified: true as const }
       : {}),
+    ...(diff.moveTarget === true ? { moveTarget: true as const } : {}),
   };
 }
 

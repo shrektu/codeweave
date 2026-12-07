@@ -124,11 +124,13 @@ export const FileDiffViewSchema = z.union([
     change: z.enum(FileChange),
     patch: z.string(),
     oldSideVerified: z.literal(true).optional(),
+    moveTarget: z.literal(true).optional(),
   }),
   z.strictObject({
     path: z.string(),
     change: z.enum(FileChange),
     omitted: z.enum(DiffOmission),
+    moveTarget: z.literal(true).optional(),
   }),
 ]);
 export type FileDiffView = z.infer<typeof FileDiffViewSchema>;

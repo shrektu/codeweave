@@ -16,6 +16,8 @@ const BINARY: FileSnapshot = { kind: "binary" };
 const TOO_LARGE: FileSnapshot = { kind: "too_large" };
 const RANDOM_CASES = 300;
 const BUDGET_BLOWING_LINES = 25_000;
+const LARGE_LINE_COUNT = 2000;
+const LARGE_LINE_LENGTH = 40;
 
 function text(value: string): FileSnapshot {
   return { kind: "text", text: value };
@@ -247,6 +249,45 @@ it("positioned_diff_keeps_old_start_for_split_snippet", () => {
       "-old",
       "+new",
     ].join("\n"),
+  });
+});
+
+it("positioned_diff_of_new_file_is_created", () => {
+  const diff = computePositionedFileDiff(PATH, [
+    { before: MISSING, after: text("hello\n"), line: 1 },
+  ]);
+
+  expect(diff).toEqual({
+    path: PATH,
+    change: "created",
+    patch: "@@ -0,0 +1,1 @@\n+hello",
+  });
+});
+
+it("positioned_too_large_new_file_is_created", () => {
+  const content = Array.from({ length: LARGE_LINE_COUNT }, () =>
+    "x".repeat(LARGE_LINE_LENGTH),
+  ).join("\n");
+  const diff = computePositionedFileDiff(PATH, [
+    { before: MISSING, after: text(content), line: 1 },
+  ]);
+
+  expect(diff).toEqual({
+    path: PATH,
+    change: "created",
+    omitted: "too_large",
+  });
+});
+
+it("positioned_diff_with_existing_side_stays_modified", () => {
+  const diff = computePositionedFileDiff(PATH, [
+    { before: text("old\n"), after: text("new\n"), line: 1 },
+  ]);
+
+  expect(diff).toEqual({
+    path: PATH,
+    change: "modified",
+    patch: "@@ -1,1 +1,1 @@\n-old\n+new",
   });
 });
 

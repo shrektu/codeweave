@@ -102,6 +102,26 @@ function omittedDiff(path: string, omitted: DiffOmission): FileDiffView {
   return { path, change: FileChange.modified, omitted };
 }
 
+function moveTargetDiff(
+  path: string,
+  sourceText: string,
+  after: string,
+): FileDiffView {
+  return { ...diffOf(path, sourceText, after), moveTarget: true };
+}
+
+function storedRef(text: string): {
+  readonly kind: "stored";
+  readonly hash: string;
+  readonly bytes: number;
+} {
+  return {
+    kind: "stored",
+    hash: hashText(text),
+    bytes: Buffer.byteLength(text, "utf8"),
+  };
+}
+
 async function writeText(path: string, text: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, text, "utf8");
@@ -1615,6 +1635,119 @@ it("late_read_correction_keeps_snapshot_before", async () => {
     bytes: Buffer.byteLength("v0\n", "utf8"),
   });
   expect(entries[0]?.after).toEqual(entries[1]?.before);
+});
+
+it("move_target_snapshot_is_before", async () => {
+  const destination = join(work, "dst.txt");
+  await writeText(destination, "v1\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: moveTargetDiff(destination, "v0\n", "v1\n"),
+    after: Promise.resolve(stampedOf("v1\n")),
+    beforeSnapshot: Promise.resolve(stampedOf("orig\n")),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeSource).toBe("snapshot");
+  expect(entries[0]?.before).toEqual(storedRef("orig\n"));
+
+  await store.restore(SESSION_ID, 0, []);
+  expect(await readText(destination)).toBe("orig\n");
+});
+
+it("move_target_without_snapshot_is_not_restorable", async () => {
+  const destination = join(work, "dst.txt");
+  await writeText(destination, "v1\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: moveTargetDiff(destination, "v0\n", "v1\n"),
+    after: Promise.resolve(stampedOf("v1\n")),
+    beforeSnapshot: Promise.resolve(null),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.before).toEqual({
+    kind: "unknown",
+    reason: "not_reported",
+  });
+  expect(entries[0]?.beforeSource).toBe("derived");
+  expect(entries[0]?.beforeExact).toBe(false);
+});
+
+it("move_target_late_snapshot_equal_to_after_is_not_restorable", async () => {
+  const destination = join(work, "dst.txt");
+  await writeText(destination, "v1\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: moveTargetDiff(destination, "v0\n", "v1\n"),
+    after: Promise.resolve(stampedOf("v1\n")),
+    beforeSnapshot: Promise.resolve(stampedOf("v1\n")),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.before).toEqual({
+    kind: "unknown",
+    reason: "not_reported",
+  });
+});
+
+it("move_target_missing_snapshot_keeps_derived_before", async () => {
+  const destination = join(work, "dst.txt");
+  await writeText(destination, "v1\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: moveTargetDiff(destination, "v0\n", "v1\n"),
+    after: Promise.resolve(stampedOf("v1\n")),
+    beforeSnapshot: Promise.resolve(stampedOf(null)),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.before).toEqual(storedRef("v0\n"));
+  expect(entries[0]?.beforeSource).toBe("derived");
+});
+
+it("move_target_entry_stores_no_patch", async () => {
+  const destination = join(work, "dst.txt");
+  await writeText(destination, "v1\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: moveTargetDiff(destination, "v0\n", "v1\n"),
+    after: Promise.resolve(stampedOf("v1\n")),
+    beforeSnapshot: Promise.resolve(stampedOf("orig\n")),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.patch).toBeUndefined();
+});
+
+it("late_read_correction_never_reverses_move_patch", async () => {
+  const destination = join(work, "dst.txt");
+  await writeText(destination, "v1\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(destination, "orig\n", "v1\n"),
+    after: Promise.resolve(stampedOf("v1\n")),
+    beforeSnapshot: Promise.resolve(stampedOf("orig\n")),
+  });
+  await writeText(destination, "v2\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-2",
+    promptSeq: 2,
+    diff: moveTargetDiff(destination, "v0\n", "v2\n"),
+    after: Promise.resolve(stampedOf("v2\n")),
+    beforeSnapshot: Promise.resolve(stampedOf("orig\n")),
+    lateReadOf: "e-1",
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.after).not.toEqual(storedRef("v0\n"));
+  expect(entries[0]?.before).not.toEqual(storedRef("v0\n"));
 });
 
 it("computeBefore_fallback_is_assumed", async () => {

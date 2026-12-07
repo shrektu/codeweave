@@ -47,6 +47,11 @@ const END_TURN: ScriptStep = { type: "end", stopReason: "end_turn" };
 const CONVERSATION_AND_FILES: RewindMode = "conversation_and_files";
 const CONVERSATION: RewindMode = "conversation";
 const FILES: RewindMode = "files";
+const POSITIONED_HUNK_LINES = 3000;
+const POSITIONED_LINE_LENGTH = 40;
+const POSITIONED_CONTENT = Array.from({ length: POSITIONED_HUNK_LINES }, () =>
+  "x".repeat(POSITIONED_LINE_LENGTH),
+).join("\n");
 
 const tempDirs: string[] = [];
 const clients: ToolClient[] = [];
@@ -679,6 +684,7 @@ interface AgentWriteInput {
   readonly after: string;
   readonly text: string;
   readonly ask: boolean;
+  readonly positioned?: boolean;
 }
 
 async function agentWritePrompt({
@@ -690,6 +696,7 @@ async function agentWritePrompt({
   after,
   text,
   ask,
+  positioned,
 }: AgentWriteInput): Promise<void> {
   toolCounter += 1;
   const toolCallId = `write-${String(toolCounter)}`;
@@ -720,6 +727,7 @@ async function agentWritePrompt({
     toolCallId,
     status: "completed",
     content,
+    ...(positioned === true ? { locations: [{ path, line: 1 }] } : {}),
   });
   steps.push(END_TURN);
   agent.enqueue(steps);
@@ -845,6 +853,65 @@ it("rewind_never_deletes_created_entry_over_existing_file", async () => {
 
   expect(await readFile(a, "utf8")).toBe("user\r\nkept\r\n");
   expect(result.report?.restored).toContain(a);
+});
+
+it("rewind_deletes_positioned_claude_new_file_proven_absent", async () => {
+  const rig = await rigWithUserData("cw-rewind-positioned-absent-");
+  const sessionId = await startEditingSession(rig);
+  const b = join(rig.cwd, "positioned.txt");
+  await agentWritePrompt({
+    rig,
+    agent: latestAgent(rig),
+    sessionId,
+    path: b,
+    before: null,
+    after: POSITIONED_CONTENT,
+    text: "create",
+    ask: true,
+    positioned: true,
+  });
+  const promptSeq = await firstPromptSeq(rig, sessionId);
+  await awaitCheckpointPlan(rig, sessionId, promptSeq);
+
+  const result = await rig.call("session/rewind", {
+    sessionId,
+    promptSeq,
+    mode: FILES,
+    overwrite: [],
+  });
+
+  await expect(readFile(b, "utf8")).rejects.toThrow();
+  expect(result.report?.deleted).toEqual([b]);
+});
+
+it("rewind_never_deletes_positioned_created_hunk_over_existing_file", async () => {
+  const rig = await rigWithUserData("cw-rewind-positioned-existing-");
+  const sessionId = await startEditingSession(rig);
+  const b = join(rig.cwd, "positioned.txt");
+  await writeText(b, "user\n");
+  await agentWritePrompt({
+    rig,
+    agent: latestAgent(rig),
+    sessionId,
+    path: b,
+    before: null,
+    after: POSITIONED_CONTENT,
+    text: "create",
+    ask: true,
+    positioned: true,
+  });
+  const promptSeq = await firstPromptSeq(rig, sessionId);
+  await awaitCheckpointPlan(rig, sessionId, promptSeq);
+
+  const result = await rig.call("session/rewind", {
+    sessionId,
+    promptSeq,
+    mode: FILES,
+    overwrite: [],
+  });
+
+  expect(await readFile(b, "utf8")).toBe("user\n");
+  expect(result.report?.restored).toContain(b);
 });
 
 it("rewind_keeps_unproven_created_file", async () => {
