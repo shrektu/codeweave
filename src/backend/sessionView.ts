@@ -63,8 +63,14 @@ function toFileDiffView(diff: FileDiff): FileDiffView {
         ...(diff.oldSideVerified === true
           ? { oldSideVerified: true as const }
           : {}),
+        ...(diff.moveTarget === true ? { moveTarget: true as const } : {}),
       }
-    : { path: diff.path, change: diff.change, omitted: diff.omitted };
+    : {
+        path: diff.path,
+        change: diff.change,
+        omitted: diff.omitted,
+        ...(diff.moveTarget === true ? { moveTarget: true as const } : {}),
+      };
 }
 
 function toToolCallView(tool: ToolCallEntry): ToolCallView {

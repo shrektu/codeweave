@@ -21,6 +21,9 @@ import { settled } from "../fakes/settle";
 
 const FILE_APPROVAL_METHOD = "item/fileChange/requestApproval";
 const MOVE_DIFF = "@@ -1,1 +1,1 @@\n-v0\n+v1";
+const ORIGINAL_DESTINATION = "orig\n";
+const MOVED_DESTINATION = "v1\n";
+const BINARY_DESTINATION = "orig\0bin";
 
 afterEach(closeRigs);
 
@@ -83,11 +86,24 @@ function moveScript(
   ];
 }
 
-it("rewind_keeps_moved_file_with_edit", async () => {
+interface MoveScenario {
+  readonly rig: BackendRig;
+  readonly sessionId: string;
+  readonly source: string;
+  readonly destination: string;
+  readonly promptSeq: number;
+}
+
+async function moveOnto(
+  destinationContent: string | null,
+): Promise<MoveScenario> {
   const rig = await openRig({ accounts: [ACCOUNT_CODEX_A] });
   const source = join(rig.cwd, "src.txt");
   const destination = join(rig.cwd, "dst.txt");
   await writeFile(source, "v0\n", "utf8");
+  if (destinationContent !== null) {
+    await writeFile(destination, destinationContent, "utf8");
+  }
   const moved = Promise.withResolvers<undefined>();
   rig.codexContainer.scriptNext(moveScript(source, destination, moved.promise));
   await rig.call("session/start", {
@@ -105,12 +121,18 @@ it("rewind_keeps_moved_file_with_edit", async () => {
     optionId: "accept",
   });
   await rm(source, { force: true });
-  await writeFile(destination, "v1\n", "utf8");
+  await writeFile(destination, MOVED_DESTINATION, "utf8");
   moved.resolve(undefined);
   await turn;
   await turnEnded(rig);
   const promptSeq = (await rig.session()).prompts[0]?.seq ?? -1;
   await awaitPlan(rig, sessionId, promptSeq);
+  return { rig, sessionId, source, destination, promptSeq };
+}
+
+it("rewind_keeps_moved_file_with_edit", async () => {
+  const { rig, sessionId, source, destination, promptSeq } =
+    await moveOnto(null);
 
   const result = await rig.call("session/rewind", {
     sessionId,
@@ -125,4 +147,44 @@ it("rewind_keeps_moved_file_with_edit", async () => {
   );
   expect(await readFile(source, "utf8")).toBe("v0\n");
   expect(await readFile(destination, "utf8")).toBe("v0\n");
+});
+
+it("rewind_restores_move_destination_original_bytes", async () => {
+  const { rig, sessionId, source, destination, promptSeq } =
+    await moveOnto(ORIGINAL_DESTINATION);
+
+  const result = await rig.call("session/rewind", {
+    sessionId,
+    promptSeq,
+    mode: "files",
+    overwrite: [],
+  });
+
+  expect(result.report?.skipped).toEqual([]);
+  expect(result.report?.restored).toEqual(
+    expect.arrayContaining([source, destination]),
+  );
+  expect(await readFile(source, "utf8")).toBe("v0\n");
+  expect(await readFile(destination, "utf8")).toBe(ORIGINAL_DESTINATION);
+});
+
+it("rewind_never_claims_binary_move_destination_restored", async () => {
+  const { rig, sessionId, source, destination, promptSeq } =
+    await moveOnto(BINARY_DESTINATION);
+
+  const result = await rig.call("session/rewind", {
+    sessionId,
+    promptSeq,
+    mode: "files",
+    overwrite: [],
+  });
+
+  expect(result.report?.restored).toContain(source);
+  expect(result.report?.restored).not.toContain(destination);
+  expect(result.report?.skipped).toContainEqual({
+    path: destination,
+    reason: "binary",
+  });
+  expect(await readFile(source, "utf8")).toBe("v0\n");
+  expect(await readFile(destination, "utf8")).toBe(MOVED_DESTINATION);
 });

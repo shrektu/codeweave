@@ -626,6 +626,33 @@ it("acp_write_without_old_text_is_created", () => {
   ]);
 });
 
+it("acp_hook_hunk_without_old_text_is_created", () => {
+  const events = mapSessionUpdate({
+    sessionUpdate: "tool_call_update",
+    toolCallId: "t-hook-created",
+    status: "completed",
+    content: [
+      { type: "diff", path: "/w/new.ts", oldText: null, newText: "hello\n" },
+    ],
+    locations: [{ path: "/w/new.ts", line: 1 }],
+  });
+
+  expect(events).toEqual([
+    {
+      type: "tool_call_update",
+      toolCallId: "t-hook-created",
+      status: "completed",
+      diffs: [
+        {
+          path: "/w/new.ts",
+          change: "created",
+          patch: "@@ -0,0 +1,1 @@\n+hello",
+        },
+      ],
+    },
+  ]);
+});
+
 it("acp_hook_hunk_keeps_real_line_numbers", () => {
   const events = mapSessionUpdate({
     sessionUpdate: "tool_call_update",

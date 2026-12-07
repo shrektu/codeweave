@@ -197,6 +197,7 @@ export interface SnapshotConfirmation {
 
 function isWholeFileOperation(diff: FileDiff, after: BlobRef): boolean {
   return (
+    diff.moveTarget === true ||
     diff.change === FileChange.created ||
     (diff.change === FileChange.deleted && after.kind === "missing")
   );
@@ -213,6 +214,33 @@ function patchMatchesSnapshot(
   }
   const reconstructed = exact ?? reverseApply(diff.patch, afterText);
   return reconstructed !== null && hashText(reconstructed) === hashText(text);
+}
+
+export function reversibleDiffOf(
+  diff: FileDiff,
+): Extract<FileDiff, { patch: string }> | null {
+  return "patch" in diff && diff.moveTarget !== true ? diff : null;
+}
+
+export function moveTargetUnknownRef(
+  diff: FileDiff,
+  before: StampedSnapshot | null,
+  captured: string | null,
+): BlobRef | null {
+  if (diff.moveTarget !== true || captured !== null) {
+    return null;
+  }
+  const kind = before?.snapshot.kind;
+  if (kind === SnapshotKind.missing) {
+    return null;
+  }
+  return {
+    kind: "unknown",
+    reason:
+      kind === SnapshotKind.binary || kind === SnapshotKind.tooLarge
+        ? unknownReasonOf(kind)
+        : RestoreSkipReason.notReported,
+  };
 }
 
 export function confirmedSnapshotText(

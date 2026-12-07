@@ -289,14 +289,23 @@ type FileChangeEntry = Extract<
   { type: typeof CodexItemType.fileChange }
 >["changes"][number];
 
+function isMove(change: FileChangeEntry): boolean {
+  const movePath = change.kind?.move_path;
+  return (
+    movePath !== undefined && movePath !== null && movePath !== change.path
+  );
+}
+
 function fileChangeDiff(change: FileChangeEntry): FileDiff | null {
   const path = change.kind?.move_path ?? change.path;
   const kindType = change.kind?.type;
+  const moved = isMove(change);
   if (change.diff === undefined) {
     return {
       path,
       change: changeTypeOf(kindType),
       omitted: DiffOmission.notReported,
+      ...(moved ? { moveTarget: true as const } : {}),
     };
   }
   if (kindType === CODEX_CHANGE_ADD) {
@@ -311,23 +320,21 @@ function fileChangeDiff(change: FileChangeEntry): FileDiff | null {
       kind: SnapshotKind.missing,
     });
   }
-  const movePath = change.kind?.move_path;
-  const moved =
-    movePath !== undefined && movePath !== null && movePath !== change.path;
   const diff = strippedDiffOf(path, FileChange.modified, change.diff);
-  return "patch" in diff && !moved ? { ...diff, oldSideVerified: true } : diff;
+  if (moved) {
+    return { ...diff, moveTarget: true };
+  }
+  return "patch" in diff ? { ...diff, oldSideVerified: true } : diff;
 }
 
 function movedSourceDiff(change: FileChangeEntry): FileDiff | null {
-  const movePath = change.kind?.move_path;
-  if (movePath === undefined || movePath === null || movePath === change.path) {
-    return null;
-  }
-  return {
-    path: change.path,
-    change: FileChange.deleted,
-    omitted: DiffOmission.notReported,
-  };
+  return isMove(change)
+    ? {
+        path: change.path,
+        change: FileChange.deleted,
+        omitted: DiffOmission.notReported,
+      }
+    : null;
 }
 
 function fileChangeDiffs(

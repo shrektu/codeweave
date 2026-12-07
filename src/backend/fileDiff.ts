@@ -139,6 +139,11 @@ export function computePositionedFileDiff(
   path: string,
   inputs: readonly PositionedDiffInput[],
 ): FileDiff | null {
+  const change = inputs.every(
+    (input) => input.before.kind === SnapshotKind.missing,
+  )
+    ? FileChange.created
+    : FileChange.modified;
   const hunkStrings: string[] = [];
   let delta = 0;
   for (const input of inputs) {
@@ -147,7 +152,7 @@ export function computePositionedFileDiff(
       continue;
     }
     if ("omitted" in result) {
-      return { path, change: FileChange.modified, omitted: result.omitted };
+      return { path, change, omitted: result.omitted };
     }
     const oldOffset = input.line - 1 - delta;
     const newOffset = input.line - 1;
@@ -165,5 +170,5 @@ export function computePositionedFileDiff(
   }
   return hunkStrings.length === 0
     ? null
-    : finalizePatch(path, FileChange.modified, hunkStrings);
+    : finalizePatch(path, change, hunkStrings);
 }
