@@ -1962,11 +1962,15 @@ it("revert_refused_for_codex_moved_update", async () => {
   await rm(source, { force: true });
   await writeFile(destination, "new line\nkeep\n", "utf8");
   await codexTurn(rig, session.sessionId, "move it");
-  await awaitEntries(rig, session.sessionId, 1);
+  await awaitEntries(rig, session.sessionId, 2);
   const view = await editsOf(rig, session.sessionId);
-  const edit = view.files[0]?.edits[0];
+  const edit = view.files.find((file) => file.path === destination)?.edits[0];
+  const sourceFile = view.files.find((file) => file.path === source);
   if (edit === undefined) {
-    throw new Error("the edit was not recorded");
+    throw new Error("the destination edit was not recorded");
+  }
+  if (sourceFile === undefined) {
+    throw new Error("the source edit was not recorded");
   }
 
   const hunkFailure = await failureOf(
@@ -1979,6 +1983,8 @@ it("revert_refused_for_codex_moved_update", async () => {
 
   expect(await exists(source)).toBe(false);
   expect(await readFile(destination, "utf8")).toBe("new line\nkeep\n");
+  expect(sourceFile.change).toBe("deleted");
+  expect(sourceFile.edits[0]?.revertable).toBe(false);
   expect(hunkFailure).toMatchObject({
     code: IpcErrorCode.CONFLICT,
     message:

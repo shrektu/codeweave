@@ -57,6 +57,7 @@ const REPORT: RestoreReportView = {
   restored: [RESTORED],
   deleted: [CREATED],
   skipped: [{ path: CHANGED, reason: RestoreSkipReason.conflict }],
+  backups: [],
 };
 
 beforeEach(() => {

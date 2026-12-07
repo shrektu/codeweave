@@ -75,8 +75,12 @@ export interface FlowRunService {
   stop(runId: string): Promise<void>;
   stopAll(): Promise<void>;
   decide(params: ParamsMap["flow/decide"], note?: string): Promise<FlowRunView>;
-  answerPermission(runId: string, requestId: string, optionId: string): void;
-  answerAllowOnce(runId: string, requestId: string): void;
+  answerPermission(
+    runId: string,
+    requestId: string,
+    optionId: string,
+  ): Promise<void>;
+  answerAllowOnce(runId: string, requestId: string): Promise<void>;
   canAllowOnce(runId: string, requestId: string): void;
   approvePlan(
     runId: string,
@@ -302,18 +306,18 @@ class FlowRun {
     return toFlowRunView(state, this.identity, this.decisions, this.nodeModels);
   }
 
-  answerPermission(requestId: string, optionId: string): void {
+  async answerPermission(requestId: string, optionId: string): Promise<void> {
     if (!this.isActive()) {
       throw new IpcError(IpcErrorCode.NOT_FOUND, UNKNOWN_PERMISSION_MESSAGE);
     }
-    this.deps.sessions(this.runId).answerPermission(requestId, optionId);
+    await this.deps.sessions(this.runId).answerPermission(requestId, optionId);
   }
 
-  answerAllowOnce(requestId: string): void {
+  async answerAllowOnce(requestId: string): Promise<void> {
     if (!this.isActive()) {
       throw new IpcError(IpcErrorCode.NOT_FOUND, UNKNOWN_PERMISSION_MESSAGE);
     }
-    this.deps.sessions(this.runId).answerAllowOnce(requestId);
+    await this.deps.sessions(this.runId).answerAllowOnce(requestId);
   }
 
   canAllowOnce(requestId: string): void {
@@ -607,20 +611,24 @@ class FlowRunPool implements FlowRunService {
     return Promise.resolve(run.decide(decision, note ?? null));
   }
 
-  answerPermission(runId: string, requestId: string, optionId: string): void {
+  async answerPermission(
+    runId: string,
+    requestId: string,
+    optionId: string,
+  ): Promise<void> {
     const run = this.runs.get(runId);
     if (run === undefined) {
       throw new IpcError(IpcErrorCode.NOT_FOUND, UNKNOWN_RUN_MESSAGE);
     }
-    run.answerPermission(requestId, optionId);
+    await run.answerPermission(requestId, optionId);
   }
 
-  answerAllowOnce(runId: string, requestId: string): void {
+  async answerAllowOnce(runId: string, requestId: string): Promise<void> {
     const run = this.runs.get(runId);
     if (run === undefined) {
       throw new IpcError(IpcErrorCode.NOT_FOUND, UNKNOWN_RUN_MESSAGE);
     }
-    run.answerAllowOnce(requestId);
+    await run.answerAllowOnce(requestId);
   }
 
   canAllowOnce(runId: string, requestId: string): void {

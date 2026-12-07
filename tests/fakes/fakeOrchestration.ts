@@ -124,12 +124,12 @@ export class FakeRuns implements FlowRunService {
     return Promise.resolve(this.runViews.get(params.runId) ?? SAMPLE_RUN);
   }
 
-  answerPermission(): void {
-    return undefined;
+  answerPermission(): Promise<void> {
+    return Promise.resolve();
   }
 
-  answerAllowOnce(): void {
-    return undefined;
+  answerAllowOnce(): Promise<void> {
+    return Promise.resolve();
   }
 
   canAllowOnce(): void {

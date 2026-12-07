@@ -461,15 +461,15 @@ it("flow_runs_route_permission_answers_to_the_runs_own_session", async () => {
   listing.resolve(FLOWS);
   await service.start(START_PARAMS);
 
-  service.answerPermission("run-1", "req-1", "allow-once");
+  await service.answerPermission("run-1", "req-1", "allow-once");
 
   expect(sessionOf("run-1").answerPermission).toHaveBeenCalledWith(
     "req-1",
     "allow-once",
   );
-  expect(() => {
-    service.answerPermission("run-9", "req-1", "allow-once");
-  }).toThrow("Unknown flow run");
+  await expect(
+    service.answerPermission("run-9", "req-1", "allow-once"),
+  ).rejects.toThrow("Unknown flow run");
   await expect(
     service.decide({ runId: "run-9", decision: "stop" }),
   ).rejects.toMatchObject({ code: IpcErrorCode.NOT_FOUND });

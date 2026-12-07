@@ -1,13 +1,9 @@
-import {
-  mkdir,
-  readdir,
-  readFile,
-  realpath,
-  rm,
-} from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import {
+  BeforeSource,
   OVERWRITABLE_SKIP_REASONS,
   RestoreAction,
   RestoreSkipReason,
@@ -21,6 +17,8 @@ import type {
 } from "../shared/views";
 
 import {
+  backupBeforeApply,
+  confirmedSnapshotText,
   DEFAULT_FS,
   hashText,
   readIndex,
@@ -29,6 +27,7 @@ import {
   unknownReasonOf,
   writeIndex,
   type CheckpointFs,
+  type RestoreBackup,
 } from "./checkpointFiles";
 import { replaceFileAtomically } from "./atomicFile";
 import type { PositionedEdit } from "./editedFiles";
@@ -39,10 +38,7 @@ import {
   type BlobRef,
   type CheckpointEntry,
 } from "./checkpointPlan";
-import {
-  CHECKPOINT_BLOBS_DIR,
-  STORAGE_VERSION,
-} from "./constants";
+import { CHECKPOINT_BLOBS_DIR, STORAGE_VERSION } from "./constants";
 import {
   isMissingError,
   readFileSnapshot,
@@ -76,15 +72,14 @@ export interface CheckpointStoreDeps {
   readonly protectedPaths: () => Promise<readonly string[]>;
   readonly onPositionedDiff?: PositionedDiffListener;
 }
-
 export interface CheckpointEdit {
   readonly editKey: string;
   readonly promptSeq: number;
   readonly diff: FileDiff;
   readonly after: Promise<StampedSnapshot>;
+  readonly beforeSnapshot?: Promise<StampedSnapshot | null>;
   readonly lateReadOf?: string;
 }
-
 export interface CheckpointStore {
   record(sessionId: string, edit: CheckpointEdit): Promise<void>;
   entries(sessionId: string): Promise<readonly CheckpointEntry[]>;
@@ -99,7 +94,6 @@ export interface CheckpointStore {
   fold(sessionId: string, promptSeq: number, intoSeq: number): Promise<void>;
   flush(): Promise<void>;
 }
-
 function omissionReason(omitted: DiffOmission): RestoreSkipReason {
   if (omitted === DiffOmission.binary) {
     return RestoreSkipReason.binary;
@@ -108,21 +102,18 @@ function omissionReason(omitted: DiffOmission): RestoreSkipReason {
     ? RestoreSkipReason.tooLarge
     : RestoreSkipReason.notReported;
 }
-
 function evictedRef(): BlobRef {
   return { kind: "unknown", reason: RestoreSkipReason.evicted };
 }
-
 function patchMismatchRef(): BlobRef {
   return { kind: "unknown", reason: RestoreSkipReason.patchMismatch };
 }
-
 interface CorrectedRefs {
   readonly before: BlobRef;
   readonly after: BlobRef;
   readonly beforeExact: boolean;
+  readonly beforeSource: BeforeSource;
 }
-
 interface ReversedText {
   readonly text: string | null;
   readonly exact: boolean;
@@ -243,7 +234,12 @@ async function correctedChain(
     chainExact = chainExact && next.exact;
     let before: BlobRef;
     let beforeExact: boolean;
-    if (keepsMissingBefore(entry)) {
+    let beforeSource: BeforeSource = BeforeSource.derived;
+    if (entry.beforeSource === BeforeSource.snapshot) {
+      before = entry.before;
+      beforeExact = entry.beforeExact;
+      beforeSource = BeforeSource.snapshot;
+    } else if (keepsMissingBefore(entry)) {
       before = { kind: "missing" };
       beforeExact = false;
     } else {
@@ -260,6 +256,7 @@ async function correctedChain(
       before,
       after: await storeText(sessionDir, fs, text),
       beforeExact,
+      beforeSource,
     });
     if (keepsMissingBefore(entry)) {
       break;
@@ -310,6 +307,7 @@ async function correctLateReads(
         before: patchMismatchRef(),
         after: patchMismatchRef(),
         beforeExact: false,
+        beforeSource: BeforeSource.derived,
       };
     }
     const fixed = corrected.get(entry.order);
@@ -322,6 +320,7 @@ async function correctLateReads(
       before: fixed.before,
       after: fixed.after,
       beforeExact: fixed.beforeExact,
+      beforeSource: fixed.beforeSource,
     };
   });
   return { entries: next, changed };
@@ -357,15 +356,20 @@ function latestEntryFor(
   return latest;
 }
 
+interface ComputedBefore {
+  readonly ref: BlobRef;
+  readonly source: BeforeSource;
+}
+
 async function computeBefore(
   sessionDir: string,
   fs: CheckpointFs,
   edit: CheckpointEdit,
   afterSnapshot: FileSnapshot,
   entries: readonly CheckpointEntry[],
-): Promise<BlobRef> {
+): Promise<ComputedBefore> {
   if (edit.diff.change === FileChange.created) {
-    return { kind: "missing" };
+    return { ref: { kind: "missing" }, source: BeforeSource.derived };
   }
   if ("patch" in edit.diff) {
     const afterText =
@@ -374,19 +378,25 @@ async function computeBefore(
         : EMPTY_TEXT;
     const beforeText = reverseApply(edit.diff.patch, afterText);
     if (beforeText !== null) {
-      return storeText(sessionDir, fs, beforeText);
+      return {
+        ref: await storeText(sessionDir, fs, beforeText),
+        source: BeforeSource.derived,
+      };
     }
   }
   const latest = latestEntryFor(entries, edit.diff.path);
   if (latest !== null && latest.after.kind !== "unknown") {
-    return latest.after;
+    return { ref: latest.after, source: BeforeSource.assumed };
   }
   return {
-    kind: "unknown",
-    reason:
-      "omitted" in edit.diff
-        ? omissionReason(edit.diff.omitted)
-        : RestoreSkipReason.patchMismatch,
+    ref: {
+      kind: "unknown",
+      reason:
+        "omitted" in edit.diff
+          ? omissionReason(edit.diff.omitted)
+          : RestoreSkipReason.patchMismatch,
+    },
+    source: BeforeSource.derived,
   };
 }
 
@@ -532,6 +542,21 @@ function settleAfter(
     .catch((error: unknown): SettledSnapshot => ({ ok: false, error }));
 }
 
+type SettledBefore =
+  | { readonly ok: true; readonly snapshot: StampedSnapshot | null }
+  | { readonly ok: false; readonly error: unknown };
+
+function settleBefore(
+  before: Promise<StampedSnapshot | null> | undefined,
+): Promise<SettledBefore> {
+  if (before === undefined) {
+    return Promise.resolve({ ok: true, snapshot: null });
+  }
+  return before
+    .then((snapshot): SettledBefore => ({ ok: true, snapshot }))
+    .catch((error: unknown): SettledBefore => ({ ok: false, error }));
+}
+
 async function recordStep(
   sessionDir: string,
   fs: CheckpointFs,
@@ -551,6 +576,14 @@ async function recordStep(
     );
     return [];
   }
+  const settledBefore = await settleBefore(edit.beforeSnapshot);
+  if (!settledBefore.ok) {
+    console.warn(
+      `a pre-write snapshot of ${edit.diff.path} could not be read`,
+      settledBefore.error,
+    );
+  }
+  const beforeSnapshot = settledBefore.ok ? settledBefore.snapshot : null;
   const afterSnapshot = settled.snapshot;
   const after = await storeSnapshot(sessionDir, fs, afterSnapshot.snapshot);
   const lateReadOf =
@@ -576,17 +609,44 @@ async function recordStep(
       : EMPTY_TEXT;
   const exact =
     "patch" in edit.diff ? exactBeforeOf(edit.diff, afterText) : null;
-  const beforeExact = exact !== null;
-  const before =
-    exact === null
-      ? await computeBefore(
-          sessionDir,
-          fs,
-          edit,
-          afterSnapshot.snapshot,
-          entries,
-        )
-      : await storeText(sessionDir, fs, exact);
+  const captured = confirmedSnapshotText({
+    diff: edit.diff,
+    before: beforeSnapshot,
+    after,
+    afterText,
+    exact,
+  });
+  let before: BlobRef;
+  let beforeSource: BeforeSource;
+  let beforeExact: boolean;
+  if (
+    beforeSnapshot?.snapshot.kind === SnapshotKind.missing &&
+    after.kind !== "missing" &&
+    edit.diff.change === FileChange.created
+  ) {
+    before = { kind: "missing" };
+    beforeSource = BeforeSource.snapshot;
+    beforeExact = false;
+  } else if (captured !== null) {
+    before = await storeText(sessionDir, fs, captured);
+    beforeSource = BeforeSource.snapshot;
+    beforeExact = exact !== null && hashText(exact) === hashText(captured);
+  } else if (exact !== null) {
+    before = await storeText(sessionDir, fs, exact);
+    beforeSource = BeforeSource.derived;
+    beforeExact = true;
+  } else {
+    const computed = await computeBefore(
+      sessionDir,
+      fs,
+      edit,
+      afterSnapshot.snapshot,
+      entries,
+    );
+    before = computed.ref;
+    beforeSource = computed.source;
+    beforeExact = false;
+  }
   const patch = "patch" in edit.diff ? edit.diff.patch : undefined;
   const entry: CheckpointEntry = {
     editKey: edit.editKey,
@@ -596,6 +656,7 @@ async function recordStep(
     after,
     order: index.nextOrder,
     beforeExact,
+    beforeSource,
     change: edit.diff.change,
     ...(patch === undefined ? {} : { patch }),
     ...(lateReadOf === undefined ? {} : { lateReadOf }),
@@ -730,10 +791,12 @@ async function restoreStep(
   });
   const targets = rewindTargets(index.entries, promptSeq);
   const overwritePaths = new Set(overwrite);
+  const backupId = randomUUID();
   const restored: string[] = [];
   const deleted: string[] = [];
   const skipped: { path: string; reason: RestoreSkipReason }[] = [];
-  for (const file of plan.files) {
+  const backups: RestoreBackup[] = [];
+  for (const [fileIndex, file] of plan.files.entries()) {
     const overwritten =
       file.skip !== null &&
       OVERWRITABLE_SKIP_REASONS.includes(file.skip) &&
@@ -744,6 +807,24 @@ async function restoreStep(
     }
     if (file.action === RestoreAction.none) {
       continue;
+    }
+    if (overwritten) {
+      const outcome = await backupBeforeApply(
+        sessionDir,
+        backupId,
+        fileIndex,
+        file.path,
+      );
+      if (!outcome.ok) {
+        skipped.push({
+          path: file.path,
+          reason: file.skip ?? RestoreSkipReason.unverifiable,
+        });
+        continue;
+      }
+      if (outcome.backup !== null) {
+        backups.push(outcome.backup);
+      }
     }
     await applyAction(
       sessionDir,
@@ -762,7 +843,7 @@ async function restoreStep(
   );
   await writeIndex(sessionDir, fs, { ...index, entries: remaining });
   await collectGarbage(sessionDir, remaining);
-  return { restored, deleted, skipped };
+  return { restored, deleted, skipped, backups };
 }
 
 async function foldStep(

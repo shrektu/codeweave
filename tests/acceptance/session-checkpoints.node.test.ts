@@ -29,6 +29,7 @@ import {
   type CheckpointEdit,
   type CheckpointStore,
 } from "../../src/backend/checkpointStore";
+import { createPreWriteSnapshots } from "../../src/backend/preWriteSnapshots";
 import type { CheckpointEntry } from "../../src/backend/checkpointPlan";
 import { CHECKPOINT_INDEX_FILE } from "../../src/backend/constants";
 import { PermissionProfile, ProviderId } from "../../src/domain/types";
@@ -191,10 +192,12 @@ it("restore rewinds every file edited at or after the prompt", async () => {
     diff: diffOf(a, "v0\n", "v1\n"),
   });
   await writeText(b, "b1\n");
-  await recordEdit(store, {
+  await store.record(SESSION_ID, {
     editKey: "e-2",
     promptSeq: 1,
     diff: diffOf(b, null, "b1\n"),
+    after: readStampedSnapshot(b),
+    beforeSnapshot: Promise.resolve(stampedOf(null)),
   });
   await writeText(a, "v2\n");
   await recordEdit(store, {
@@ -256,6 +259,7 @@ it("recorder treats calls present at the first observation as replays", async ()
   const recorder = createCheckpointRecorder({
     store,
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
   });
   const replayed = makeToolCall({
     toolCallId: "tc-1",
@@ -284,6 +288,7 @@ it("relative edit paths resolve against the session cwd", async () => {
   const recorder = createCheckpointRecorder({
     store,
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
   });
 
   recorder.observeMain(makeView({ cwd: work }));
@@ -315,6 +320,7 @@ it("a slow record does not bake a later edit into the earlier before", async () 
   const recorder = createCheckpointRecorder({
     store,
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
     readSnapshot: (path) => {
       if (path === a && gated) {
         gated = false;
@@ -365,6 +371,7 @@ it("late_after_read_same_hunk_restores_original", async () => {
   const recorder = createCheckpointRecorder({
     store,
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
     readSnapshot: (path) => {
       if (path === a && gated) {
         gated = false;
@@ -407,6 +414,7 @@ it("late_after_read_different_hunks_restores_original", async () => {
   const recorder = createCheckpointRecorder({
     store,
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
     readSnapshot: (path) => {
       if (path === a && gated) {
         gated = false;
@@ -447,6 +455,7 @@ it("later_edit_restoring_same_content_keeps_earlier_entry", async () => {
   const recorder = createCheckpointRecorder({
     store,
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
   });
   recorder.observeMain(makeView());
   recorder.observeMain(makeView({ toolCalls: [diffCall("tc-1", a, x0, x1)] }));
@@ -461,7 +470,7 @@ it("later_edit_restoring_same_content_keeps_earlier_entry", async () => {
   );
   await recordedEntries(2);
 
-  await store.restore(SESSION_ID, 0, []);
+  await store.restore(SESSION_ID, 0, [a]);
   expect(await readFile(a, "utf8")).toBe(x0);
 });
 
@@ -473,6 +482,7 @@ it("user_revert_then_same_agent_edit_keeps_earlier_restore", async () => {
   const recorder = createCheckpointRecorder({
     store,
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
   });
   recorder.observeMain(makeView());
   recorder.observeMain(makeView({ toolCalls: [diffCall("tc-1", a, x0, x1)] }));
@@ -487,7 +497,7 @@ it("user_revert_then_same_agent_edit_keeps_earlier_restore", async () => {
   );
   await recordedEntries(2);
 
-  const report = await store.restore(SESSION_ID, 0, []);
+  const report = await store.restore(SESSION_ID, 0, [a]);
   expect(report.skipped).toEqual([]);
   expect(await readFile(a, "utf8")).toBe(x0);
 });
@@ -506,6 +516,7 @@ it("three_late_reads_in_one_view_restore_original", async () => {
   const recorder = createCheckpointRecorder({
     store,
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
     readSnapshot: (path) =>
       path === a
         ? gate.promise.then(() => readStampedSnapshot(path))
@@ -543,6 +554,7 @@ it("three_late_reads_overlapping_hunks_recover_on_third_record", async () => {
   const recorder = createCheckpointRecorder({
     store,
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
     readSnapshot: (path) =>
       path === a
         ? gate.promise.then(() => readStampedSnapshot(path))
@@ -576,6 +588,7 @@ it("read_settled_before_next_completion_still_corrected", async () => {
   const recorder = createCheckpointRecorder({
     store,
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
     readSnapshot: async (path) => {
       if (path === a && gated) {
         gated = false;
@@ -628,8 +641,9 @@ it("a user edit between two agent edits keeps the earlier before", async () => {
     diff: diffOf(a, user, final),
   });
 
-  await store.restore(SESSION_ID, 1, []);
+  const report = await store.restore(SESSION_ID, 1, [a]);
 
+  expect(report.restored).toEqual([a]);
   expect(await readFile(a, "utf8")).toBe(original);
 });
 
@@ -654,8 +668,9 @@ it("a user edit outside the hunks keeps the earlier before", async () => {
     diff: diffOf(a, user, final),
   });
 
-  await store.restore(SESSION_ID, 1, []);
+  const report = await store.restore(SESSION_ID, 1, [a]);
 
+  expect(report.restored).toEqual([a]);
   expect(await readFile(a, "utf8")).toBe(original);
 });
 
@@ -813,6 +828,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       const recorder = createCheckpointRecorder({
         store,
         ownerOf: () => null,
+        snapshots: createPreWriteSnapshots(),
       });
       recorder.observeMain(makeView());
       recorder.observeMain(

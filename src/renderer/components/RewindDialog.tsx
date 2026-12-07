@@ -50,6 +50,8 @@ export const REWIND_STRINGS = {
   reasonEvicted:
     "The saved copy was dropped to stay within the checkpoint size limit.",
   reasonProtected: "Protected location (such as app data or account folders).",
+  reasonUnprovenCreate:
+    "The agent reported creating the file, but Codeweave has no proof it was absent.",
   noFiles: "No recorded file edits since this prompt.",
   loadingPreview: "Loading preview…",
   confirm: "Rewind",
@@ -67,6 +69,7 @@ const REASON_LABELS: Record<RestoreSkipReason, string> = {
   [RestoreSkipReason.patchMismatch]: REWIND_STRINGS.reasonPatchMismatch,
   [RestoreSkipReason.evicted]: REWIND_STRINGS.reasonEvicted,
   [RestoreSkipReason.protected]: REWIND_STRINGS.reasonProtected,
+  [RestoreSkipReason.unprovenCreate]: REWIND_STRINGS.reasonUnprovenCreate,
 };
 
 interface ModeOption {

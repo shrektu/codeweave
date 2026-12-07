@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createAccountReservations } from "../../src/backend/accountReservations";
 import type { AgentAdapter, AgentHandle } from "../../src/backend/agentAdapter";
 import { createLeaseModes } from "../../src/backend/leaseModes";
+import { createPreWriteSnapshots } from "../../src/backend/preWriteSnapshots";
 import {
   createSessionService,
   type SessionService,
@@ -265,6 +266,7 @@ async function opencodeSession(
     resolveFolder: (requested) => Promise.resolve(requested ?? "/home/u"),
     protectedPaths: () => Promise.resolve([]),
     attachments: fakeAttachmentStore(),
+    preWriteSnapshots: createPreWriteSnapshots(),
   });
   services.push(service);
   return { service, cwd };

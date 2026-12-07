@@ -22,6 +22,7 @@ import {
   type AgentToolAccess,
 } from "./agentAdapter";
 import { createLeaseModes } from "./leaseModes";
+import { createPreWriteSnapshots } from "./preWriteSnapshots";
 import {
   createSessionService,
   type ResumeSeed,
@@ -29,6 +30,7 @@ import {
   type SessionServiceDeps,
 } from "./session";
 import { createJsonStore } from "./storage";
+import type { StampedSnapshot } from "./fileSnapshot";
 
 const ACCOUNT: Account = {
   id: "acc-a",
@@ -38,6 +40,8 @@ const ACCOUNT: Account = {
   order: 0,
 };
 const ALLOW_ONCE = "allow-once";
+const SNAPSHOT_REQUEST_ID = "per_snapshot";
+const SNAPSHOT_TOOL_CALL_ID = "t-snapshot";
 const REQUEST_ID = "per_1";
 const READ_REQUEST: AgentEvent = {
   type: "permission_request",
@@ -51,6 +55,43 @@ const READ_REQUEST: AgentEvent = {
     { optionId: "reject-once", name: "Reject", kind: "reject_once" },
   ],
 };
+
+interface SnapshotStub {
+  capture(
+    scopeId: string,
+    toolCallId: string,
+    paths: readonly string[],
+  ): Promise<void>;
+  take(
+    scopeId: string,
+    toolCallId: string,
+    path: string,
+  ): Promise<StampedSnapshot | null> | undefined;
+  forget(scopeId: string): void;
+}
+
+const NO_SNAPSHOTS: SnapshotStub = {
+  capture: () => Promise.resolve(),
+  take: () => undefined,
+  forget: () => undefined,
+};
+
+function snapshotRequest(
+  cwd: string,
+): Extract<AgentEvent, { type: "permission_request" }> {
+  return {
+    type: "permission_request",
+    requestId: "per_snapshot",
+    toolCallId: "t-snapshot",
+    title: "Write notes",
+    kind: "edit",
+    locations: [join(cwd, "notes.txt")],
+    options: [
+      { optionId: ALLOW_ONCE, name: "Allow once", kind: "allow_once" },
+      { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+    ],
+  };
+}
 
 interface Rig {
   readonly service: SessionService;
@@ -111,6 +152,7 @@ function serviceOn(
   adapter: AgentAdapter,
   inspectWorktree: (dir: string) => Promise<{ isRepo: false; cwd: string }>,
   attachments: ReturnType<typeof fakeAttachmentStore>,
+  snapshots: SnapshotStub = NO_SNAPSHOTS,
 ): SessionService {
   return createSessionService({
     adapter,
@@ -135,10 +177,14 @@ function serviceOn(
     resolveFolder: (requested) => Promise.resolve(requested ?? "/home/u"),
     protectedPaths: () => Promise.resolve([]),
     attachments,
+    preWriteSnapshots: snapshots,
   });
 }
 
-async function openRig(attachments = fakeAttachmentStore()): Promise<Rig> {
+async function openRig(
+  attachments = fakeAttachmentStore(),
+  snapshots: SnapshotStub = NO_SNAPSHOTS,
+): Promise<Rig> {
   const userData = await mkdtemp(join(tmpdir(), "codeweave-run-user-"));
   const cwd = await mkdtemp(join(tmpdir(), "codeweave-run-cwd-"));
   tempDirs.push(userData, cwd);
@@ -161,6 +207,7 @@ async function openRig(attachments = fakeAttachmentStore()): Promise<Rig> {
       return { isRepo: false, cwd: dir };
     },
     attachments,
+    snapshots,
   );
   services.push(service);
   return {
@@ -190,6 +237,115 @@ async function withPendingRequest(profile: PermissionProfile): Promise<Rig> {
   return rig;
 }
 
+it("manual_answer_waits_for_pre_write_snapshot", async () => {
+  const gate = Promise.withResolvers<null>();
+  const requests: [string, string][] = [];
+  const snapshots: SnapshotStub = {
+    capture: (scopeId, toolCallId) => {
+      requests.push([scopeId, toolCallId]);
+      return gate.promise.then(() => undefined);
+    },
+    take: () => undefined,
+    forget: () => undefined,
+  };
+  const rig = await openRig(undefined, snapshots);
+  await rig.service.start({ cwd: rig.cwd, profile: PermissionProfile.ask });
+  void rig.service.prompt("go");
+  await rig.untilPrompted();
+  rig.emit(snapshotRequest(rig.cwd));
+  rig.releaseWorktree();
+  await settled(() => {
+    expect(
+      rig.service
+        .view()
+        ?.permissions.some(
+          (record) => record.requestId === SNAPSHOT_REQUEST_ID,
+        ),
+    ).toBe(true);
+  });
+
+  const answering = rig.service.answerPermission(
+    SNAPSHOT_REQUEST_ID,
+    ALLOW_ONCE,
+  );
+  expect(rig.answers).toEqual([]);
+  expect(requests).toContainEqual([
+    rig.service.view()?.id ?? "",
+    SNAPSHOT_TOOL_CALL_ID,
+  ]);
+
+  gate.resolve(null);
+  await answering;
+  expect(rig.answers).toEqual([[SNAPSHOT_REQUEST_ID, ALLOW_ONCE]]);
+  rig.finishTurn();
+});
+
+function snapshotAnswered(rig: Rig): boolean {
+  return rig.answers.some(([requestId]) => requestId === SNAPSHOT_REQUEST_ID);
+}
+
+function snapshotRequestVisible(rig: Rig): boolean {
+  return (
+    rig.service
+      .view()
+      ?.permissions.some(
+        (record) => record.requestId === SNAPSHOT_REQUEST_ID,
+      ) ?? false
+  );
+}
+
+it("auto_answer_waits_for_pre_write_snapshot", async () => {
+  const gate = Promise.withResolvers<null>();
+  const snapshots: SnapshotStub = {
+    capture: () => gate.promise.then(() => undefined),
+    take: () => undefined,
+    forget: () => undefined,
+  };
+  const rig = await openRig(undefined, snapshots);
+  await rig.service.start({
+    cwd: rig.cwd,
+    profile: PermissionProfile.unattended,
+  });
+  void rig.service.prompt("go");
+  await rig.untilPrompted();
+  rig.emit(snapshotRequest(rig.cwd));
+  rig.releaseWorktree();
+  await settled(() => {
+    expect(snapshotRequestVisible(rig)).toBe(true);
+  });
+
+  expect(snapshotAnswered(rig)).toBe(false);
+  gate.resolve(null);
+  await settled(() => {
+    expect(snapshotAnswered(rig)).toBe(true);
+  });
+  rig.finishTurn();
+});
+
+it("pre_write_capture_failure_still_answers", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const snapshots: SnapshotStub = {
+    capture: () => Promise.reject(new Error("snapshot failed")),
+    take: () => undefined,
+    forget: () => undefined,
+  };
+  const rig = await openRig(undefined, snapshots);
+  await rig.service.start({
+    cwd: rig.cwd,
+    profile: PermissionProfile.unattended,
+  });
+  void rig.service.prompt("go");
+  await rig.untilPrompted();
+  rig.emit(snapshotRequest(rig.cwd));
+  rig.releaseWorktree();
+
+  await settled(() => {
+    expect(snapshotAnswered(rig)).toBe(true);
+  });
+  expect(warn).toHaveBeenCalled();
+  rig.finishTurn();
+});
+
 it("settled_record_rejects_click", async () => {
   const rig = await withPendingRequest(PermissionProfile.ask);
 
@@ -200,9 +356,9 @@ it("settled_record_rejects_click", async () => {
   });
 
   expect(rig.service.view()?.permissions).toEqual([]);
-  expect(() => {
-    rig.service.answerPermission(REQUEST_ID, ALLOW_ONCE);
-  }).toThrow("Permission request was already answered");
+  await expect(
+    rig.service.answerPermission(REQUEST_ID, ALLOW_ONCE),
+  ).rejects.toThrow("Permission request was already answered");
   expect(rig.answers).toEqual([]);
 });
 
@@ -396,6 +552,7 @@ async function openToolRig(options: ToolRigOptions = {}): Promise<ToolRig> {
     resolveFolder: (requested) => Promise.resolve(requested ?? "/home/u"),
     protectedPaths: () => Promise.resolve([]),
     attachments: fakeAttachmentStore(),
+    preWriteSnapshots: createPreWriteSnapshots(),
   });
   services.push(service);
   return { service, cwd, specs, prompts, compacts, attempts, nativeIds };
@@ -1390,7 +1547,7 @@ it("answer_allow_once_picks_the_allow_option", async () => {
     expect(rig.service.view()?.permissions).toHaveLength(1);
   });
 
-  rig.service.answerAllowOnce("req-manual");
+  await rig.service.answerAllowOnce("req-manual");
 
   expect(rig.answers).toEqual([["req-manual", EXEC_ALLOW_ONCE]]);
 });
@@ -1403,9 +1560,9 @@ it("answer_allow_once_without_option_conflicts", async () => {
     expect(rig.service.view()?.permissions).toHaveLength(1);
   });
 
-  expect(() => {
-    rig.service.answerAllowOnce("req-no-allow");
-  }).toThrow("allow-once");
+  await expect(rig.service.answerAllowOnce("req-no-allow")).rejects.toThrow(
+    "allow-once",
+  );
 });
 
 it("permission_view_hides_native_allow_always", async () => {
@@ -1460,9 +1617,9 @@ it("permission_answer_rejects_hidden_exit_plan_option", async () => {
     expect(rig.service.view()?.permissions).toHaveLength(1);
   });
 
-  expect(() => {
-    rig.service.answerPermission("req-hidden-plan", EXIT_PLAN_BYPASS);
-  }).toThrow("does not offer that option");
+  await expect(
+    rig.service.answerPermission("req-hidden-plan", EXIT_PLAN_BYPASS),
+  ).rejects.toThrow("does not offer that option");
   expect(rig.answers).toEqual([]);
 });
 
@@ -1474,9 +1631,9 @@ it("permission_answer_rejects_hidden_allow_always", async () => {
     expect(rig.service.view()?.permissions).toHaveLength(1);
   });
 
-  expect(() => {
-    rig.service.answerPermission("req-hidden-always", EXEC_ALLOW_ALWAYS);
-  }).toThrow("does not offer that option");
+  await expect(
+    rig.service.answerPermission("req-hidden-always", EXEC_ALLOW_ALWAYS),
+  ).rejects.toThrow("does not offer that option");
   expect(rig.answers).toEqual([]);
 });
 
@@ -1490,7 +1647,10 @@ it("answer_permission_hidden_option_is_validation_error", async () => {
 
   let caught: unknown = null;
   try {
-    rig.service.answerPermission("req-hidden-validation", EXIT_PLAN_BYPASS);
+    await rig.service.answerPermission(
+      "req-hidden-validation",
+      EXIT_PLAN_BYPASS,
+    );
   } catch (error: unknown) {
     caught = error;
   }
@@ -1660,4 +1820,41 @@ it("set_profile_rolls_back_when_native_mode_fails", async () => {
     PermissionProfile.acceptEdits,
     PermissionProfile.ask,
   ]);
+});
+
+it("auto_answer_waits_for_recorder_started_snapshot", async () => {
+  const gate = Promise.withResolvers<undefined>();
+  const started = Promise.withResolvers<undefined>();
+  const snapshots = createPreWriteSnapshots({
+    readSnapshot: async () => {
+      started.resolve(undefined);
+      await gate.promise;
+      return { snapshot: { kind: "text", text: "before" } };
+    },
+  });
+  const rig = await openRig(undefined, snapshots);
+  await rig.service.start({
+    cwd: rig.cwd,
+    profile: PermissionProfile.unattended,
+  });
+  void rig.service.prompt("go");
+  await rig.untilPrompted();
+  const sessionId = rig.service.view()?.id ?? "";
+  const path = join(rig.cwd, "notes.txt");
+  const recorderCapture = snapshots.capture(sessionId, "t-recorder", [path]);
+  await started.promise;
+
+  rig.emit({ ...snapshotRequest(rig.cwd), toolCallId: "t-recorder" });
+  rig.releaseWorktree();
+  await settled(() => {
+    expect(snapshotRequestVisible(rig)).toBe(true);
+  });
+  expect(snapshotAnswered(rig)).toBe(false);
+
+  gate.resolve(undefined);
+  await recorderCapture;
+  await settled(() => {
+    expect(snapshotAnswered(rig)).toBe(true);
+  });
+  rig.finishTurn();
 });

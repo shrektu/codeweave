@@ -175,7 +175,44 @@ describe("codex item mapping: edits and searches", () => {
             change: "modified",
             patch: "@@ -1,1 +1,1 @@\n-a\n+b",
           },
+          {
+            path: "/w/old.ts",
+            change: "deleted",
+            omitted: "not_reported",
+          },
         ],
+      },
+    ]);
+  });
+
+  it("codex_move_reports_source_as_deleted", () => {
+    const completed = item({
+      type: "fileChange",
+      id: "fc-move-source",
+      status: "completed",
+      changes: [
+        {
+          path: "/w/old.ts",
+          kind: { type: "update", move_path: "/w/renamed.ts" },
+          diff: "@@ -1,2 +1,2 @@\n-old line\n+new line\n keep\n",
+        },
+      ],
+    });
+
+    const [event] = mapItemCompleted(completed);
+    if (event?.type !== "tool_call_update") {
+      throw new Error("expected a tool call update");
+    }
+    expect(event.diffs).toEqual([
+      {
+        path: "/w/renamed.ts",
+        change: "modified",
+        patch: "@@ -1,2 +1,2 @@\n-old line\n+new line\n keep\n",
+      },
+      {
+        path: "/w/old.ts",
+        change: "deleted",
+        omitted: "not_reported",
       },
     ]);
   });

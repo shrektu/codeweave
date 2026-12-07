@@ -1,7 +1,11 @@
 import { applyPatch, parsePatch, reversePatch } from "diff";
 import { z } from "zod";
 
-import { RestoreAction, RestoreSkipReason } from "../domain/checkpoints";
+import {
+  BeforeSource,
+  RestoreAction,
+  RestoreSkipReason,
+} from "../domain/checkpoints";
 import { FileChange } from "../domain/events";
 import type { RestorePlanFileView, RestorePlanView } from "../shared/views";
 
@@ -31,6 +35,7 @@ export const CheckpointEntrySchema = z.strictObject({
   change: z.enum(FileChange).optional(),
   patch: z.string().optional(),
   beforeExact: z.boolean().default(false),
+  beforeSource: z.enum(BeforeSource).default(BeforeSource.derived),
   lateReadOf: z.string().optional(),
   afterStamp: SnapshotStampSchema.optional(),
 });
@@ -72,6 +77,7 @@ interface PathRewind {
   readonly path: string;
   readonly target: BlobRef;
   readonly lastAfter: BlobRef;
+  readonly chain: readonly CheckpointEntry[];
 }
 
 function comparePaths(a: PathRewind, b: PathRewind): number {
@@ -97,12 +103,24 @@ function rewindsOf(
   const rewinds: PathRewind[] = [];
   for (const [path, pathEntries] of byPath) {
     const ordered = pathEntries.toSorted((a, b) => a.order - b.order);
-    const first = ordered.find((entry) => entry.promptSeq >= promptSeq);
+    const firstIndex = ordered.findIndex(
+      (entry) => entry.promptSeq >= promptSeq,
+    );
     const last = ordered.at(-1);
-    if (first === undefined || last === undefined) {
+    if (firstIndex === -1 || last === undefined) {
       continue;
     }
-    rewinds.push({ path, target: first.before, lastAfter: last.after });
+    const chain = ordered.slice(firstIndex);
+    const first = chain[0];
+    if (first === undefined) {
+      continue;
+    }
+    rewinds.push({
+      path,
+      target: first.before,
+      lastAfter: last.after,
+      chain,
+    });
   }
   return rewinds.toSorted(comparePaths);
 }
@@ -114,11 +132,33 @@ function actionFor(target: BlobRef): RestoreAction {
   return target.kind === "stored" ? RestoreAction.write : RestoreAction.none;
 }
 
+function chainGapSkip(
+  chain: readonly CheckpointEntry[],
+): RestoreSkipReason | null {
+  for (let index = 0; index < chain.length - 1; index += 1) {
+    const earlier = chain[index];
+    const later = chain[index + 1];
+    if (earlier === undefined || later === undefined) {
+      continue;
+    }
+    if (later.beforeSource === BeforeSource.assumed) {
+      return RestoreSkipReason.unverifiable;
+    }
+    if (earlier.after.kind === "unknown" || later.before.kind === "unknown") {
+      return RestoreSkipReason.unverifiable;
+    }
+    if (!sameRef(earlier.after, later.before)) {
+      return RestoreSkipReason.conflict;
+    }
+  }
+  return null;
+}
+
 function planFile(
   rewind: PathRewind,
   input: PlanRestoreInput,
 ): RestorePlanFileView {
-  const { path, target, lastAfter } = rewind;
+  const { path, target, lastAfter, chain } = rewind;
   const action = actionFor(target);
   const current = input.current.get(path) ?? { kind: "missing" };
   if (input.isProtected(path)) {
@@ -130,11 +170,25 @@ function planFile(
   if (sameRef(current, target)) {
     return { path, action: RestoreAction.none, skip: null };
   }
+  const first = chain[0];
+  if (first?.beforeSource === BeforeSource.assumed) {
+    return { path, action, skip: RestoreSkipReason.unverifiable };
+  }
+  if (
+    target.kind === "missing" &&
+    first?.beforeSource !== BeforeSource.snapshot
+  ) {
+    return { path, action, skip: RestoreSkipReason.unprovenCreate };
+  }
   if (lastAfter.kind === "unknown") {
     return { path, action, skip: RestoreSkipReason.unverifiable };
   }
   if (!sameRef(current, lastAfter)) {
     return { path, action, skip: RestoreSkipReason.conflict };
+  }
+  const gap = chainGapSkip(chain);
+  if (gap !== null) {
+    return { path, action, skip: gap };
   }
   return { path, action, skip: null };
 }

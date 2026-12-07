@@ -1,13 +1,19 @@
 import { createHash } from "node:crypto";
-import { access, mkdir, rename } from "node:fs/promises";
-import { join } from "node:path";
+import { access, copyFile, mkdir, rename } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 
 import { z } from "zod";
 
 import { RestoreSkipReason } from "../domain/checkpoints";
+import { FileChange, type FileDiff } from "../domain/events";
 
-import { CheckpointEntrySchema, type BlobRef } from "./checkpointPlan";
 import {
+  CheckpointEntrySchema,
+  reverseApply,
+  type BlobRef,
+} from "./checkpointPlan";
+import {
+  CHECKPOINT_BACKUPS_DIR,
   CHECKPOINT_BLOBS_DIR,
   CHECKPOINT_INDEX_FILE,
   STORAGE_VERSION,
@@ -16,6 +22,7 @@ import {
   isMissingError,
   SnapshotKind,
   type FileSnapshot,
+  type StampedSnapshot,
 } from "./fileSnapshot";
 import {
   readValidated,
@@ -128,4 +135,99 @@ export async function storeSnapshot(
     return { kind: "missing" };
   }
   return { kind: "unknown", reason: unknownReasonOf(snapshot.kind) };
+}
+
+export interface RestoreBackup {
+  readonly path: string;
+  readonly backupPath: string;
+}
+
+export type BackupOutcome =
+  | { readonly ok: true; readonly backup: RestoreBackup | null }
+  | { readonly ok: false };
+
+async function backupCurrent(
+  sessionDir: string,
+  backupId: string,
+  index: number,
+  path: string,
+): Promise<RestoreBackup | null> {
+  const backupPath = join(
+    sessionDir,
+    CHECKPOINT_BACKUPS_DIR,
+    backupId,
+    `${String(index)}-${basename(path)}`,
+  );
+  await mkdir(dirname(backupPath), { recursive: true });
+  try {
+    await copyFile(path, backupPath);
+  } catch (error) {
+    if (isMissingError(error)) {
+      return null;
+    }
+    throw error;
+  }
+  return { path, backupPath };
+}
+
+export async function backupBeforeApply(
+  sessionDir: string,
+  backupId: string,
+  index: number,
+  path: string,
+): Promise<BackupOutcome> {
+  try {
+    return {
+      ok: true,
+      backup: await backupCurrent(sessionDir, backupId, index, path),
+    };
+  } catch (error) {
+    console.error(`the current bytes of ${path} could not be backed up`, error);
+    return { ok: false };
+  }
+}
+
+export interface SnapshotConfirmation {
+  readonly diff: FileDiff;
+  readonly before: StampedSnapshot | null;
+  readonly after: BlobRef;
+  readonly afterText: string;
+  readonly exact: string | null;
+}
+
+function isWholeFileOperation(diff: FileDiff, after: BlobRef): boolean {
+  return (
+    diff.change === FileChange.created ||
+    (diff.change === FileChange.deleted && after.kind === "missing")
+  );
+}
+
+function patchMatchesSnapshot(
+  diff: FileDiff,
+  text: string,
+  afterText: string,
+  exact: string | null,
+): boolean {
+  if (!("patch" in diff)) {
+    return false;
+  }
+  const reconstructed = exact ?? reverseApply(diff.patch, afterText);
+  return reconstructed !== null && hashText(reconstructed) === hashText(text);
+}
+
+export function confirmedSnapshotText(
+  input: SnapshotConfirmation,
+): string | null {
+  const { diff, before, after, afterText, exact } = input;
+  if (before?.snapshot.kind !== SnapshotKind.text) {
+    return null;
+  }
+  const text = before.snapshot.text;
+  if (after.kind === "stored" && hashText(text) === after.hash) {
+    return null;
+  }
+  if (isWholeFileOperation(diff, after)) {
+    return text;
+  }
+  return patchMatchesSnapshot(diff, text, afterText, exact) ? text : null;
 }

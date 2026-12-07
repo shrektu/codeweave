@@ -16,6 +16,7 @@ import type { AgentAdapter, AgentHandle, AgentStartSpec } from "./agentAdapter";
 import { createAccountReservations } from "./accountReservations";
 import { SESSION_START_STOPPED_MESSAGE } from "./constants";
 import { createLeaseModes } from "./leaseModes";
+import { createPreWriteSnapshots } from "./preWriteSnapshots";
 import { StopFailureReason, type StopResult } from "./process/container";
 import {
   createSessionService,
@@ -195,6 +196,7 @@ async function setup(options: SetupOptions): Promise<Setup> {
     reserved: createAccountReservations(),
     leaseModes: createLeaseModes(),
     attachments: fakeAttachmentStore(),
+    preWriteSnapshots: createPreWriteSnapshots(),
     now: () => NOW_MS,
     schedule: () => () => undefined,
     inspectWorktree: (dir) => Promise.resolve({ isRepo: false, cwd: dir }),

@@ -103,12 +103,12 @@ class FakeMain implements SessionService {
     return Promise.resolve();
   }
 
-  answerPermission(): void {
-    return undefined;
+  answerPermission(): Promise<void> {
+    return Promise.resolve();
   }
 
-  answerAllowOnce(): void {
-    return undefined;
+  answerAllowOnce(): Promise<void> {
+    return Promise.resolve();
   }
 
   canAllowOnce(): void {

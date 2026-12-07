@@ -1,10 +1,11 @@
 import * as fc from "fast-check";
 import { expect, it } from "vitest";
 
-import { RestoreAction } from "../domain/checkpoints";
+import { RestoreAction, RestoreSkipReason } from "../domain/checkpoints";
 
 import {
   planRestore,
+  sameRef,
   type BlobRef,
   type CheckpointEntry,
 } from "./checkpointPlan";
@@ -70,6 +71,7 @@ function simulate(ordered: readonly Edit[]): Simulation {
       after,
       order,
       beforeExact: false,
+      beforeSource: "snapshot",
     });
     disk.set(edit.path, edit.text);
   }
@@ -150,6 +152,95 @@ it("planning a rewind reproduces the disk state at the start of the prompt", () 
       expect(applyPlan(simulation, promptSeq)).toEqual(
         diskAtPromptStart(simulation.ordered, promptSeq),
       );
+    }),
+    { numRuns: RUNS },
+  );
+});
+
+const HAND_EDIT_PREFIX = "hand:";
+const MAX_TAMPER_FLAGS = 12;
+
+interface TamperedSimulation extends Simulation {
+  readonly gapPaths: ReadonlySet<string>;
+}
+
+function tamperedSimulation(
+  ordered: readonly Edit[],
+  flags: readonly boolean[],
+): TamperedSimulation {
+  const base = simulate(ordered);
+  const contents = new Map(base.contents);
+  const entries = base.entries.map((entry, index) => {
+    const pathEntries = base.entries
+      .filter((candidate) => candidate.path === entry.path)
+      .toSorted((a, b) => a.order - b.order);
+    const position = pathEntries.findIndex(
+      (candidate) => candidate.editKey === entry.editKey,
+    );
+    if (flags[index] !== true || position <= 0) {
+      return entry;
+    }
+    return {
+      ...entry,
+      before: refOf(`${HAND_EDIT_PREFIX}${entry.editKey}`, contents),
+    };
+  });
+  const gapPaths = new Set<string>();
+  for (const path of PATHS) {
+    const pathEntries = entries
+      .filter((entry) => entry.path === path)
+      .toSorted((a, b) => a.order - b.order);
+    for (const [index, earlier] of pathEntries.entries()) {
+      const later = pathEntries[index + 1];
+      if (later === undefined) {
+        continue;
+      }
+      if (!sameRef(earlier.after, later.before)) {
+        gapPaths.add(path);
+      }
+    }
+  }
+  return { ...base, entries, gapPaths };
+}
+
+it("hand_edits_between_entries_never_restored_silently", () => {
+  const flagsArb = fc.array(fc.boolean(), {
+    minLength: MAX_TAMPER_FLAGS,
+    maxLength: MAX_TAMPER_FLAGS,
+  });
+  fc.assert(
+    fc.property(editsArb, flagsArb, (edits, flags) => {
+      const simulation = tamperedSimulation(orderedEdits(edits), flags);
+      const current = new Map<string, BlobRef>(
+        PATHS.map((path) => [
+          path,
+          refOf(simulation.finalDisk.get(path) ?? null, new Map()),
+        ]),
+      );
+      const plan = planRestore({
+        sessionId: SESSION_ID,
+        promptSeq: 1,
+        entries: simulation.entries,
+        current,
+        isProtected: () => false,
+      });
+      for (const file of plan.files) {
+        if (!simulation.gapPaths.has(file.path)) {
+          continue;
+        }
+        const first = simulation.entries
+          .filter((entry) => entry.path === file.path)
+          .toSorted((a, b) => a.order - b.order)[0];
+        if (first === undefined) {
+          continue;
+        }
+        if (
+          sameRef(current.get(file.path) ?? { kind: "missing" }, first.before)
+        ) {
+          continue;
+        }
+        expect(file.skip).toBe(RestoreSkipReason.conflict);
+      }
     }),
     { numRuns: RUNS },
   );

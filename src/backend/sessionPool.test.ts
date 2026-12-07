@@ -13,6 +13,7 @@ import { SessionViewSchema } from "../shared/views";
 import type { AgentAdapter, AgentHandle } from "./agentAdapter";
 import type { ConnectionRegistry } from "./connections";
 import { createLeaseModes } from "./leaseModes";
+import { createPreWriteSnapshots } from "./preWriteSnapshots";
 import {
   combineRuntimes,
   createSessionPool,
@@ -172,6 +173,7 @@ async function compose(options: ComposeOptions = {}): Promise<Composition> {
     protectedPaths: () => Promise.resolve([]),
     leaseModes: createLeaseModes(),
     attachments: fakeAttachmentStore(),
+    preWriteSnapshots: createPreWriteSnapshots(),
   });
   pools.push(pool);
   return { pool, cwd, broadcast, stops };
@@ -421,6 +423,7 @@ it("pool_reports_main_and_run_views_to_observers", async () => {
     protectedPaths: () => Promise.resolve([]),
     leaseModes: createLeaseModes(),
     attachments: fakeAttachmentStore(),
+    preWriteSnapshots: createPreWriteSnapshots(),
     onMainView: (view) => {
       mainViews.push(view);
     },
@@ -545,6 +548,7 @@ it("settle_ended_stops_lingering_agents", async () => {
     protectedPaths: () => Promise.resolve([]),
     leaseModes: createLeaseModes(),
     attachments: fakeAttachmentStore(),
+    preWriteSnapshots: createPreWriteSnapshots(),
   });
   pools.push(pool);
   const service = pool.createMain();

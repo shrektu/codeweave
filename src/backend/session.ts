@@ -34,6 +34,7 @@ import {
 import { createInFlight } from "./inFlight";
 import type { LeaseModes } from "./leaseModes";
 import { LeaseMode } from "./locks";
+import type { PreWriteSnapshots } from "./preWriteSnapshots";
 import { exhaustedOnly, SessionRun } from "./sessionRun";
 import { observeViews } from "./sessionViews";
 import type { JsonStore } from "./storage";
@@ -70,6 +71,7 @@ export interface SessionServiceDeps {
   readonly homeDir: string;
   readonly resolveFolder: (requested: string | undefined) => Promise<string>;
   readonly attachments: AttachmentStore;
+  readonly preWriteSnapshots: PreWriteSnapshots;
 }
 
 export interface ResumeSeed {
@@ -98,8 +100,8 @@ export interface SessionService {
   compact(): Promise<void>;
   queuePromptNote(note: string): void;
   stop(): Promise<void>;
-  answerPermission(requestId: string, optionId: string): void;
-  answerAllowOnce(requestId: string): void;
+  answerPermission(requestId: string, optionId: string): Promise<void>;
+  answerAllowOnce(requestId: string): Promise<void>;
   canAllowOnce(requestId: string): void;
   setProfile(profile: PermissionProfile): Promise<void>;
   approvePlan(requestId: string, profile: PermissionProfile): Promise<void>;
@@ -489,12 +491,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     isLive: () => pending !== null || (run?.isLive() ?? false),
     isSettled: () => run?.isSettled() ?? false,
     nativeSessions: () => run?.nativeSessions() ?? [],
-    answerPermission: (requestId, optionId) => {
-      requireRun().answerPermission(requestId, optionId);
-    },
-    answerAllowOnce: (requestId) => {
-      requireRun().answerAllowOnce(requestId);
-    },
+    answerPermission: (requestId, optionId) =>
+      requireRun().answerPermission(requestId, optionId),
+    answerAllowOnce: (requestId) => requireRun().answerAllowOnce(requestId),
     canAllowOnce: (requestId) => {
       requireRun().canAllowOnce(requestId);
     },
