@@ -8,6 +8,7 @@ import { createAgentProcesses } from "../../src/backend/agentProcesses";
 import { fakeAttachmentStore } from "../fakes/fakeAttachmentStore";
 import { createClaudeAcpAdapter } from "../../src/backend/claude/acpAdapter";
 import { createLeaseModes } from "../../src/backend/leaseModes";
+import { createPreWriteSnapshots } from "../../src/backend/preWriteSnapshots";
 import {
   LeaseMode,
   WorktreeBusyError,
@@ -83,6 +84,7 @@ async function compose(): Promise<Composition> {
     homeDir: "/home/u",
     resolveFolder: (requested) => Promise.resolve(requested ?? "/home/u"),
     attachments: fakeAttachmentStore(),
+    preWriteSnapshots: createPreWriteSnapshots(),
     protectedPaths: () => Promise.resolve([]),
     leaseModes,
   });

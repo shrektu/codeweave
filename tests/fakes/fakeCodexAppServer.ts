@@ -97,6 +97,7 @@ export type TurnStep =
     }
   | { readonly type: "complete"; readonly status: TurnStatusName }
   | { readonly type: "await_interrupt" }
+  | { readonly type: "gate"; readonly until: Promise<void> }
   | { readonly type: "hang" }
   | { readonly type: "exit" };
 
@@ -596,6 +597,9 @@ export class FakeCodexAppServer {
       case "complete":
         this.completeTurn(step.status, null);
         return true;
+      case "gate":
+        await step.until;
+        return false;
       case "await_interrupt":
         await this.interrupt.promise;
         this.completeTurn("interrupted", null);

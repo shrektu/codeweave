@@ -50,12 +50,18 @@ export const REWIND_STRINGS = {
   reasonEvicted:
     "The saved copy was dropped to stay within the checkpoint size limit.",
   reasonProtected: "Protected location (such as app data or account folders).",
+  reasonUnprovenCreate:
+    "Codeweave cannot confirm this file did not exist before the agent wrote it, so it is kept instead of deleted.",
+  overwriteBackupNote:
+    'Checking "Overwrite anyway" saves a backup of the current file in Codeweave\'s data folder, not in the project.',
   noFiles: "No recorded file edits since this prompt.",
   loadingPreview: "Loading preview…",
   confirm: "Rewind",
   cancel: "Cancel",
+  reportSkippedLine: "Kept {path}: {reason}",
+  reportBackupLine: "Backed up {path} to {backupPath}",
   reportSummary:
-    "Rewind complete: {restored} restored, {deleted} deleted, {skipped} skipped.",
+    "Rewind complete: {restored} restored, {deleted} deleted, {skipped} kept.",
 } as const;
 
 const REASON_LABELS: Record<RestoreSkipReason, string> = {
@@ -67,6 +73,7 @@ const REASON_LABELS: Record<RestoreSkipReason, string> = {
   [RestoreSkipReason.patchMismatch]: REWIND_STRINGS.reasonPatchMismatch,
   [RestoreSkipReason.evicted]: REWIND_STRINGS.reasonEvicted,
   [RestoreSkipReason.protected]: REWIND_STRINGS.reasonProtected,
+  [RestoreSkipReason.unprovenCreate]: REWIND_STRINGS.reasonUnprovenCreate,
 };
 
 interface ModeOption {
@@ -111,11 +118,30 @@ function isUnrestorableFile(file: RestorePlanFileView): file is SkippedFile {
   return file.skip !== null && !OVERWRITABLE_SKIP_REASONS.includes(file.skip);
 }
 
+function skippedLine(path: string, reason: RestoreSkipReason): string {
+  return REWIND_STRINGS.reportSkippedLine
+    .replace("{path}", path)
+    .replace("{reason}", REASON_LABELS[reason]);
+}
+
+function backupLine(path: string, backupPath: string): string {
+  return REWIND_STRINGS.reportBackupLine
+    .replace("{path}", path)
+    .replace("{backupPath}", backupPath);
+}
+
 export function rewindReportSummary(report: RestoreReportView): string {
-  return REWIND_STRINGS.reportSummary
+  const summary = REWIND_STRINGS.reportSummary
     .replace("{restored}", String(report.restored.length))
     .replace("{deleted}", String(report.deleted.length))
     .replace("{skipped}", String(report.skipped.length));
+  return [
+    summary,
+    ...report.skipped.map((file) => skippedLine(file.path, file.reason)),
+    ...report.backups.map((backup) =>
+      backupLine(backup.path, backup.backupPath),
+    ),
+  ].join("\n");
 }
 
 interface FileSectionProps {
@@ -150,6 +176,7 @@ function ConflictSection({
   return (
     <section>
       <h3>{REWIND_STRINGS.sectionConflict}</h3>
+      <p className="empty">{REWIND_STRINGS.overwriteBackupNote}</p>
       <ul>
         {files.map((file) => (
           <li key={file.path}>

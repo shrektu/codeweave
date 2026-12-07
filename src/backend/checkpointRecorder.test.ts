@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 
 import { afterEach, beforeEach, expect, it } from "vitest";
 
@@ -13,15 +13,21 @@ import type {
   ToolCallView,
 } from "../shared/views";
 
-import { createCheckpointRecorder } from "./checkpointRecorder";
+import {
+  createCheckpointRecorder,
+  type CheckpointRecorder,
+} from "./checkpointRecorder";
 import {
   createCheckpointStore,
   type CheckpointEdit,
   type CheckpointStore,
 } from "./checkpointStore";
+import { hashText } from "./checkpointFiles";
+import { createPreWriteSnapshots, snapshotKeyPath } from "./preWriteSnapshots";
 import type { CheckpointEntry } from "./checkpointPlan";
 import { computeFileDiff } from "./fileDiff";
 import {
+  readStampedSnapshot,
   SnapshotKind,
   type FileSnapshot,
   type StampedSnapshot,
@@ -142,6 +148,7 @@ it("main edits use the last prompt before the call", async () => {
   const recorder = createCheckpointRecorder({
     store,
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
   });
 
   recorder.observeMain(makeView({ prompts: PROMPTS }));
@@ -167,6 +174,7 @@ it("run edits use the owner session's latest prompt seq", async () => {
   const recorder = createCheckpointRecorder({
     store,
     ownerOf: (runId) => (runId === RUN_ID ? SESSION_ID : null),
+    snapshots: createPreWriteSnapshots(),
   });
 
   recorder.observeMain(makeView({ prompts: PROMPTS }));
@@ -188,6 +196,7 @@ it("run edits without an owner are ignored", async () => {
   const recorder = createCheckpointRecorder({
     store,
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
   });
 
   recorder.observeRun(RUN_ID, makeView());
@@ -208,6 +217,7 @@ it("repeated observation records an edit once", async () => {
   const recorder = createCheckpointRecorder({
     store,
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
   });
   const edit = makeToolCall({ toolCallId: "tc-1", diffs: [diffOf(a)] });
 
@@ -230,6 +240,7 @@ it("the after snapshot is read when the edit is observed, not when the record ru
       },
     },
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
   });
 
   recorder.observeMain(makeView({ prompts: PROMPTS }));
@@ -262,6 +273,7 @@ it("edit_observed_while_previous_read_pending_links_late_read", () => {
       },
     },
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
     readSnapshot: () => read.promise,
   });
 
@@ -313,6 +325,7 @@ it("edit_observed_after_previous_read_settled_has_no_link", async () => {
       },
     },
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
     readSnapshot: () => read.promise,
   });
 
@@ -361,6 +374,7 @@ it("relative edit paths resolve against the session cwd", async () => {
   const recorder = createCheckpointRecorder({
     store,
     ownerOf: () => null,
+    snapshots: createPreWriteSnapshots(),
   });
 
   recorder.observeMain(makeView({ cwd: work, prompts: PROMPTS }));
@@ -380,4 +394,149 @@ it("relative edit paths resolve against the session cwd", async () => {
   expect(entries[0]?.path).toBe(absolute);
   await store.restore(SESSION_ID, 0, []);
   expect(await readFile(absolute, "utf8")).toBe("v0\n");
+});
+
+function snapshottingRecorder(reads: string[]): CheckpointRecorder {
+  return createCheckpointRecorder({
+    store,
+    ownerOf: () => null,
+    snapshots: createPreWriteSnapshots({
+      readSnapshot: (path) =>
+        readStampedSnapshot(path).then((snapshot) => {
+          reads.push(path);
+          return snapshot;
+        }),
+    }),
+  });
+}
+
+it("pending_call_with_diffs_is_snapshotted_once", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "v0\n");
+  const reads: string[] = [];
+  const recorder = snapshottingRecorder(reads);
+  const call = makeToolCall({
+    status: "pending",
+    diffs: [diffOf(a, "v0\n", "v1\n")],
+  });
+
+  recorder.observeMain(makeView({ cwd: work }));
+  recorder.observeMain(makeView({ cwd: work, toolCalls: [call] }));
+  recorder.observeMain(makeView({ cwd: work, toolCalls: [call] }));
+
+  await settled(() => {
+    expect(reads).toEqual([a]);
+  });
+});
+
+it("completed_edit_takes_pre_write_snapshot", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "v0\n");
+  const reads: string[] = [];
+  const recorder = snapshottingRecorder(reads);
+  const diff = diffOf(a, "v0\n", "v1\n");
+
+  recorder.observeMain(makeView({ cwd: work }));
+  recorder.observeMain(
+    makeView({
+      cwd: work,
+      toolCalls: [makeToolCall({ status: "in_progress", diffs: [diff] })],
+    }),
+  );
+  await settled(() => {
+    expect(reads).toEqual([a]);
+  });
+  await writeText(a, "v1\n");
+  recorder.observeMain(
+    makeView({
+      cwd: work,
+      toolCalls: [makeToolCall({ status: "completed", diffs: [diff] })],
+    }),
+  );
+
+  const entries = await recordedEntries(1);
+  expect(entries[0]?.beforeSource).toBe("snapshot");
+  expect(entries[0]?.before).toEqual({
+    kind: "stored",
+    hash: hashText("v0\n"),
+    bytes: Buffer.byteLength("v0\n", "utf8"),
+  });
+});
+
+it("rewind_restores_file_deleted_after_late_missing_snapshot", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "v0\n");
+  const gate = Promise.withResolvers<undefined>();
+  const started = Promise.withResolvers<undefined>();
+  const snapshots = createPreWriteSnapshots({
+    readSnapshot: async (path) => {
+      started.resolve(undefined);
+      await gate.promise;
+      return readStampedSnapshot(path);
+    },
+  });
+  const recorder = createCheckpointRecorder({
+    store,
+    ownerOf: () => null,
+    snapshots,
+  });
+  const diff = diffOf(a, "v0\n", null);
+
+  recorder.observeMain(makeView({ cwd: work }));
+  recorder.observeMain(
+    makeView({
+      cwd: work,
+      toolCalls: [makeToolCall({ status: "pending", diffs: [diff] })],
+    }),
+  );
+  await started.promise;
+  await rm(a);
+  gate.resolve(undefined);
+  recorder.observeMain(
+    makeView({
+      cwd: work,
+      toolCalls: [makeToolCall({ status: "completed", diffs: [diff] })],
+    }),
+  );
+
+  const entries = await recordedEntries(1);
+  expect(entries[0]?.beforeSource).toBe("derived");
+  await store.restore(SESSION_ID, 0, []);
+  expect(await readFile(a, "utf8")).toBe("v0\n");
+});
+
+it("permission_snapshot_matches_completed_edit_with_different_path_spelling", async () => {
+  const a = join(work, "a.txt");
+  const snapshots = createPreWriteSnapshots({
+    readSnapshot: () => Promise.resolve(stampedOf("v0\n")),
+  });
+  const recorder = createCheckpointRecorder({
+    store,
+    ownerOf: () => null,
+    snapshots,
+    pathApi: win32,
+    readSnapshot: () => Promise.resolve(stampedOf("v1\n")),
+  });
+  const diff = diffOf(a, "v0\n", "v1\n");
+  const alternate = a.replaceAll("/", "\\").toUpperCase();
+
+  recorder.observeMain(makeView({ cwd: work }));
+  await snapshots.capture(SESSION_ID, "tc-1", [
+    { path: a, key: snapshotKeyPath(work, alternate, win32) },
+  ]);
+  recorder.observeMain(
+    makeView({
+      cwd: work,
+      toolCalls: [
+        makeToolCall({
+          toolCallId: "tc-1",
+          status: "completed",
+          diffs: [diff],
+        }),
+      ],
+    }),
+  );
+
+  const entries = await recordedEntries(1);
+  expect(entries[0]?.beforeSource).toBe("snapshot");
 });

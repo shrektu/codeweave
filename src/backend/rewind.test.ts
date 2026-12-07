@@ -27,6 +27,7 @@ const EMPTY_REPORT: RestoreReportView = {
   restored: [],
   deleted: [],
   skipped: [],
+  backups: [],
 };
 
 function view(overrides: Partial<SessionView> = {}): SessionView {
@@ -94,8 +95,8 @@ function fakeSession(overrides: Partial<SessionService> = {}): SessionService {
     compact: () => Promise.resolve(),
     queuePromptNote: () => undefined,
     stop: () => Promise.resolve(),
-    answerPermission: () => undefined,
-    answerAllowOnce: () => undefined,
+    answerPermission: () => Promise.resolve(),
+    answerAllowOnce: () => Promise.resolve(),
     canAllowOnce: () => undefined,
     setProfile: () => Promise.resolve(),
     approvePlan: () => Promise.resolve(),
@@ -262,6 +263,7 @@ it("rewind clears the revert marks of restored paths", async () => {
       restored: ["/repo/a.txt"],
       deleted: ["/repo/b.txt"],
       skipped: [],
+      backups: [],
     },
   });
 
@@ -276,7 +278,12 @@ it("rewind clears the revert marks of restored paths", async () => {
 it("rewind_keeps_marks_of_earlier_prompt_reverts", async () => {
   const runtime = harness({
     live: fakeSession({ view: () => view(), isLive: () => true }),
-    report: { restored: ["/repo/a.txt"], deleted: [], skipped: [] },
+    report: {
+      restored: ["/repo/a.txt"],
+      deleted: [],
+      skipped: [],
+      backups: [],
+    },
   });
 
   await runtime.service.rewind(params(RewindMode.files, SECOND_PROMPT.seq));

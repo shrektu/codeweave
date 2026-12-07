@@ -318,12 +318,26 @@ function fileChangeDiff(change: FileChangeEntry): FileDiff | null {
   return "patch" in diff && !moved ? { ...diff, oldSideVerified: true } : diff;
 }
 
+function movedSourceDiff(change: FileChangeEntry): FileDiff | null {
+  const movePath = change.kind?.move_path;
+  if (movePath === undefined || movePath === null || movePath === change.path) {
+    return null;
+  }
+  return {
+    path: change.path,
+    change: FileChange.deleted,
+    omitted: DiffOmission.notReported,
+  };
+}
+
 function fileChangeDiffs(
   item: Extract<KnownThreadItem, { type: typeof CodexItemType.fileChange }>,
 ): FileDiff[] {
-  return item.changes
-    .map(fileChangeDiff)
-    .filter((diff): diff is FileDiff => diff !== null);
+  return item.changes.flatMap((change) =>
+    [fileChangeDiff(change), movedSourceDiff(change)].filter(
+      (diff): diff is FileDiff => diff !== null,
+    ),
+  );
 }
 
 export function mapItemCompleted(item: ThreadItem): AgentEvent[] {

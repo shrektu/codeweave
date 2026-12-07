@@ -69,6 +69,7 @@ import { createEditedFilesTracker } from "./editedFiles";
 import { createFileCompletion } from "./fileCompletion";
 import { listFlows } from "./flows";
 import { createFlowRunService, type FlowRunService } from "./flowRuns";
+import { createPreWriteSnapshots } from "./preWriteSnapshots";
 import type { FlowToolServer } from "./flowTools/server";
 import {
   createFlowWorktrees,
@@ -741,6 +742,7 @@ export async function startBackend(deps: BackendDeps): Promise<Backend> {
   const attachments = createAttachmentStore({
     dir: join(userData, ATTACHMENTS_DIR),
   });
+  const preWriteSnapshots = createPreWriteSnapshots();
   const files = createFileCompletion({
     git: (cwd, args, timeoutMs) =>
       execText(GIT_BINARY, ["-C", cwd, ...args], { timeoutMs }),
@@ -750,6 +752,7 @@ export async function startBackend(deps: BackendDeps): Promise<Backend> {
   });
   const checkpointRecorder = createCheckpointRecorder({
     store: checkpoints,
+    snapshots: preWriteSnapshots,
     ownerOf: (runId) =>
       flowRunsRef?.views().find((run) => run.runId === runId)?.ownerSessionId ??
       null,
@@ -780,6 +783,7 @@ export async function startBackend(deps: BackendDeps): Promise<Backend> {
     homeDir: deps.homeDir,
     resolveFolder,
     attachments,
+    preWriteSnapshots,
     protectedPaths: protectedPathsNow,
     onMainView: (view, nativeSessions) => {
       editedFiles.observeMain(view);

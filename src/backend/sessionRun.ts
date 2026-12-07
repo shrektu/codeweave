@@ -236,6 +236,8 @@ export class SessionRun {
     this.permissions = new PermissionRouter({
       deps,
       cwd: spec.cwd,
+      scopeId: this.id,
+      snapshots: deps.preWriteSnapshots,
       profile: () => this.runProfile.current,
       isPending: (requestId) =>
         this.state.permissions.some(
@@ -501,8 +503,8 @@ export class SessionRun {
       })),
     );
   }
-
-  answerPermission(requestId: string, optionId: string): void {
+  async answerPermission(requestId: string, optionId: string): Promise<void> {
+    await this.permissions.captured(requestId);
     this.deliverAnswer(this.permission(requestId), optionId, true);
   }
 
@@ -515,9 +517,8 @@ export class SessionRun {
     this.replacePermission(answering);
     this.deliver(answering, optionId);
   }
-
-  answerAllowOnce(requestId: string): void {
-    this.answerPermission(
+  async answerAllowOnce(requestId: string): Promise<void> {
+    await this.answerPermission(
       requestId,
       allowOnceOptionId(this.permission(requestId)),
     );

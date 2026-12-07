@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -27,7 +27,11 @@ import {
   turnEnded,
   type BackendRig,
 } from "../fakes/backendRig";
-import type { FakeAcpAgent, ScriptStep } from "../fakes/fakeAcpAgent";
+import {
+  DEFAULT_PERMISSION_OPTIONS,
+  type FakeAcpAgent,
+  type ScriptStep,
+} from "../fakes/fakeAcpAgent";
 import {
   connectTools,
   TASK,
@@ -664,4 +668,408 @@ it("rewind_matches_master_for_snippet_edits", async () => {
 
   expect(await readFile(a, "utf8")).toBe(afterText);
   expect(result.report?.restored ?? []).not.toContain(a);
+});
+
+interface AgentWriteInput {
+  readonly rig: BackendRig;
+  readonly agent: FakeAcpAgent;
+  readonly sessionId: string;
+  readonly path: string;
+  readonly before: string | null;
+  readonly after: string;
+  readonly text: string;
+  readonly ask: boolean;
+}
+
+async function agentWritePrompt({
+  rig,
+  agent,
+  sessionId,
+  path,
+  before,
+  after,
+  text,
+  ask,
+}: AgentWriteInput): Promise<void> {
+  toolCounter += 1;
+  const toolCallId = `write-${String(toolCounter)}`;
+  const content = [
+    { type: "diff" as const, path, oldText: before, newText: after },
+  ];
+  const steps: ScriptStep[] = [
+    { type: "tool_call", toolCallId, title: "Write", kind: "edit" },
+  ];
+  if (ask) {
+    steps.push({
+      type: "permission",
+      toolCallId,
+      title: "Write",
+      kind: "edit",
+      content,
+      paths: [path],
+      options: DEFAULT_PERMISSION_OPTIONS,
+    });
+  }
+  steps.push({
+    type: "write_file",
+    path: relative(rig.cwd, path),
+    content: after,
+  });
+  steps.push({
+    type: "tool_call_update",
+    toolCallId,
+    status: "completed",
+    content,
+  });
+  steps.push(END_TURN);
+  agent.enqueue(steps);
+  await rig.call("session/prompt", { sessionId, text });
+  await turnEnded(rig);
+}
+
+async function startEditingSession(rig: BackendRig): Promise<string> {
+  await rig.call(
+    "session/start",
+    startParams(rig, PermissionProfile.acceptEdits),
+  );
+  return (await rig.session()).id;
+}
+
+async function firstPromptSeq(
+  rig: BackendRig,
+  sessionId: string,
+): Promise<number> {
+  const prompt = (await rig.session()).prompts[0];
+  if (prompt === undefined) {
+    throw new Error(`session ${sessionId} has no prompts`);
+  }
+  return prompt.seq;
+}
+
+async function pendingRequestId(rig: BackendRig): Promise<string> {
+  return settled(async () => {
+    const { permissions } = await rig.session();
+    expect(permissions).toHaveLength(1);
+    const [permission] = permissions;
+    if (permission === undefined) {
+      throw new Error("no pending permission");
+    }
+    return permission.requestId;
+  });
+}
+
+it("rewind_keeps_user_edit_made_while_permission_pending", async () => {
+  const rig = await rigWithUserData("cw-rewind-pending-edit-");
+  await rig.call("session/start", startParams(rig, PermissionProfile.ask));
+  const session = await rig.session();
+  const c = join(rig.cwd, "c.txt");
+  await writeText(c, "v0\n");
+  const agent = latestAgent(rig);
+  toolCounter += 1;
+  const toolCallId = `pending-${String(toolCounter)}`;
+  const before = "v0\nuser\n";
+  const after = "v1\nuser\n";
+  agent.enqueue([
+    { type: "tool_call", toolCallId, title: "Edit", kind: "edit" },
+    {
+      type: "permission",
+      toolCallId,
+      title: "Edit c.txt",
+      kind: "edit",
+      rawInput: { file_path: c, old_string: "v0", new_string: "v1" },
+      content: [{ type: "diff", path: c, oldText: before, newText: after }],
+      paths: [c],
+      options: DEFAULT_PERMISSION_OPTIONS,
+    },
+    { type: "write_file", path: relative(rig.cwd, c), content: after },
+    {
+      type: "tool_call_update",
+      toolCallId,
+      status: "completed",
+      content: [{ type: "diff", path: c, oldText: before, newText: after }],
+    },
+    END_TURN,
+  ]);
+  const turn = rig.call("session/prompt", {
+    sessionId: session.id,
+    text: "edit",
+  });
+  const requestId = await pendingRequestId(rig);
+
+  await writeText(c, before);
+  await rig.call("permission/answer", {
+    sessionId: session.id,
+    requestId,
+    optionId: "allow-once",
+  });
+  await turn;
+  await turnEnded(rig);
+  const promptSeq = await firstPromptSeq(rig, session.id);
+  await awaitCheckpointPlan(rig, session.id, promptSeq);
+
+  const result = await rig.call("session/rewind", {
+    sessionId: session.id,
+    promptSeq,
+    mode: FILES,
+    overwrite: [],
+  });
+
+  expect(await readFile(c, "utf8")).toBe(before);
+  expect(result.report?.restored).toContain(c);
+});
+
+it("rewind_never_deletes_created_entry_over_existing_file", async () => {
+  const rig = await rigWithUserData("cw-rewind-created-existing-");
+  const sessionId = await startEditingSession(rig);
+  const a = join(rig.cwd, "a.txt");
+  await writeText(a, "user\r\nkept\r\n");
+  await agentWritePrompt({
+    rig,
+    agent: latestAgent(rig),
+    sessionId,
+    path: a,
+    before: null,
+    after: "agent\n",
+    text: "create",
+    ask: true,
+  });
+  const promptSeq = await firstPromptSeq(rig, sessionId);
+  await awaitCheckpointPlan(rig, sessionId, promptSeq);
+
+  const result = await rig.call("session/rewind", {
+    sessionId,
+    promptSeq,
+    mode: FILES,
+    overwrite: [],
+  });
+
+  expect(await readFile(a, "utf8")).toBe("user\r\nkept\r\n");
+  expect(result.report?.restored).toContain(a);
+});
+
+it("rewind_keeps_unproven_created_file", async () => {
+  const rig = await rigWithUserData("cw-rewind-created-unproven-");
+  const sessionId = await startEditingSession(rig);
+  const a = join(rig.cwd, "a.txt");
+  await writeText(a, "agent\n");
+  await agentWritePrompt({
+    rig,
+    agent: latestAgent(rig),
+    sessionId,
+    path: a,
+    before: null,
+    after: "agent\n",
+    text: "create",
+    ask: false,
+  });
+  const promptSeq = await firstPromptSeq(rig, sessionId);
+  await awaitCheckpointPlan(rig, sessionId, promptSeq);
+
+  const plan = await rig.call("session/rewindPreview", {
+    sessionId,
+    promptSeq,
+  });
+  expect(plan.files.find((file) => file.path === a)).toEqual({
+    path: a,
+    action: "delete",
+    skip: "unproven_create",
+  });
+
+  const result = await rig.call("session/rewind", {
+    sessionId,
+    promptSeq,
+    mode: FILES,
+    overwrite: [],
+  });
+
+  expect(await readFile(a, "utf8")).toBe("agent\n");
+  expect(result.report?.skipped).toEqual([
+    { path: a, reason: "unproven_create" },
+  ]);
+});
+
+it("rewind_deletes_created_file_proven_absent", async () => {
+  const rig = await rigWithUserData("cw-rewind-created-absent-");
+  const sessionId = await startEditingSession(rig);
+  const b = join(rig.cwd, "b.txt");
+  await agentWritePrompt({
+    rig,
+    agent: latestAgent(rig),
+    sessionId,
+    path: b,
+    before: null,
+    after: "b\n",
+    text: "create",
+    ask: true,
+  });
+  const promptSeq = await firstPromptSeq(rig, sessionId);
+  await awaitCheckpointPlan(rig, sessionId, promptSeq);
+
+  const result = await rig.call("session/rewind", {
+    sessionId,
+    promptSeq,
+    mode: FILES,
+    overwrite: [],
+  });
+
+  await expect(readFile(b, "utf8")).rejects.toThrow();
+  expect(result.report?.deleted).toEqual([b]);
+});
+
+interface HandEditScenario {
+  readonly rig: BackendRig;
+  readonly initial: string;
+  readonly first: string;
+  readonly handEdit: string;
+  readonly second: string;
+}
+
+async function twoAgentWritesWithHandEdit({
+  rig,
+  initial,
+  first,
+  handEdit,
+  second,
+}: HandEditScenario): Promise<{
+  readonly sessionId: string;
+  readonly path: string;
+}> {
+  const sessionId = await startEditingSession(rig);
+  const path = join(rig.cwd, "c.txt");
+  await writeText(path, initial);
+  const agent = latestAgent(rig);
+  await agentWritePrompt({
+    rig,
+    agent,
+    sessionId,
+    path,
+    before: initial,
+    after: first,
+    text: "first",
+    ask: true,
+  });
+  await writeText(path, handEdit);
+  await agentWritePrompt({
+    rig,
+    agent,
+    sessionId,
+    path,
+    before: handEdit,
+    after: second,
+    text: "second",
+    ask: true,
+  });
+  return { sessionId, path };
+}
+
+it("rewind_keeps_hand_edit_between_agent_turns", async () => {
+  const rig = await rigWithUserData("cw-rewind-hand-edit-");
+  const { sessionId, path } = await twoAgentWritesWithHandEdit({
+    rig,
+    initial: "v1\n",
+    first: "v2\n",
+    handEdit: "v2\nmine\n",
+    second: "v3\nmine\n",
+  });
+  const promptSeq = await firstPromptSeq(rig, sessionId);
+  await awaitCheckpointPlan(rig, sessionId, promptSeq);
+
+  const plan = await rig.call("session/rewindPreview", {
+    sessionId,
+    promptSeq,
+  });
+  expect(plan.files.find((file) => file.path === path)).toEqual({
+    path,
+    action: "write",
+    skip: "conflict",
+  });
+
+  const result = await rig.call("session/rewind", {
+    sessionId,
+    promptSeq,
+    mode: FILES,
+    overwrite: [],
+  });
+
+  expect(await readFile(path, "utf8")).toBe("v3\nmine\n");
+  expect(result.report?.skipped).toEqual([{ path, reason: "conflict" }]);
+});
+
+it("rewind_overwrite_backs_up_hand_edit", async () => {
+  const rig = await rigWithUserData("cw-rewind-hand-edit-overwrite-");
+  const { sessionId, path } = await twoAgentWritesWithHandEdit({
+    rig,
+    initial: "v1\n",
+    first: "v2\n",
+    handEdit: "v2\nmine\n",
+    second: "v3\nmine\n",
+  });
+  const promptSeq = await firstPromptSeq(rig, sessionId);
+  await awaitCheckpointPlan(rig, sessionId, promptSeq);
+
+  const result = await rig.call("session/rewind", {
+    sessionId,
+    promptSeq,
+    mode: FILES,
+    overwrite: [path],
+  });
+
+  expect(await readFile(path, "utf8")).toBe("v1\n");
+  expect(result.report?.restored).toContain(path);
+  const backup = result.report?.backups[0];
+  expect(backup?.path).toBe(path);
+  if (backup === undefined) {
+    throw new Error("no backup was reported");
+  }
+  expect(await readFile(backup.backupPath, "utf8")).toBe("v3\nmine\n");
+});
+
+it("rewind_hand_edit_in_crlf_file_is_conflict", async () => {
+  const rig = await rigWithUserData("cw-rewind-hand-edit-crlf-");
+  const { sessionId, path } = await twoAgentWritesWithHandEdit({
+    rig,
+    initial: "alpha\r\nbeta\r\n",
+    first: "alpha\r\nbeta\r\ngamma\r\n",
+    handEdit: "alpha\r\nbeta\r\ngamma\r\nmine\r\n",
+    second: "alpha\r\nbeta\r\ngamma\r\nmine\r\nagent\r\n",
+  });
+  const promptSeq = await firstPromptSeq(rig, sessionId);
+  await awaitCheckpointPlan(rig, sessionId, promptSeq);
+
+  const conflict = await rig.call("session/rewind", {
+    sessionId,
+    promptSeq,
+    mode: FILES,
+    overwrite: [],
+  });
+  expect(await readFile(path, "utf8")).toBe(
+    "alpha\r\nbeta\r\ngamma\r\nmine\r\nagent\r\n",
+  );
+  expect(conflict.report?.skipped).toEqual([{ path, reason: "conflict" }]);
+
+  const forcedRig = await rigWithUserData("cw-rewind-hand-edit-crlf-forced-");
+  const forcedRun = await twoAgentWritesWithHandEdit({
+    rig: forcedRig,
+    initial: "alpha\r\nbeta\r\n",
+    first: "alpha\r\nbeta\r\ngamma\r\n",
+    handEdit: "alpha\r\nbeta\r\ngamma\r\nmine\r\n",
+    second: "alpha\r\nbeta\r\ngamma\r\nmine\r\nagent\r\n",
+  });
+  const forcedSeq = await firstPromptSeq(forcedRig, forcedRun.sessionId);
+  await awaitCheckpointPlan(forcedRig, forcedRun.sessionId, forcedSeq);
+
+  const forced = await forcedRig.call("session/rewind", {
+    sessionId: forcedRun.sessionId,
+    promptSeq: forcedSeq,
+    mode: FILES,
+    overwrite: [forcedRun.path],
+  });
+  expect(await readFile(forcedRun.path, "utf8")).toBe("alpha\r\nbeta\r\n");
+  const backup = forced.report?.backups[0];
+  if (backup === undefined) {
+    throw new Error("no backup was reported");
+  }
+  expect(await readFile(backup.backupPath, "utf8")).toBe(
+    "alpha\r\nbeta\r\ngamma\r\nmine\r\nagent\r\n",
+  );
 });

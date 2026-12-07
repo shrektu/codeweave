@@ -25,7 +25,9 @@ import {
   type CheckpointEdit,
   type CheckpointStore,
 } from "./checkpointStore";
+import { hashText } from "./checkpointFiles";
 import {
+  CHECKPOINT_BACKUPS_DIR,
   CHECKPOINT_BLOBS_DIR,
   CHECKPOINT_INDEX_FILE,
   DIFF_MAX_FILE_BYTES,
@@ -493,8 +495,9 @@ it("a user edit between two agent edits does not rewrite the earlier before", as
     diff: diffOf(a, user, final),
   });
 
-  await store.restore(SESSION_ID, 1, []);
+  const report = await store.restore(SESSION_ID, 1, [a]);
 
+  expect(report.restored).toEqual([a]);
   expect(await readText(a)).toBe(original);
 });
 
@@ -519,8 +522,9 @@ it("a user edit outside the hunks does not rewrite the earlier before", async ()
     diff: diffOf(a, user, final),
   });
 
-  await store.restore(SESSION_ID, 1, []);
+  const report = await store.restore(SESSION_ID, 1, [a]);
 
+  expect(report.restored).toEqual([a]);
   expect(await readText(a)).toBe(original);
 });
 
@@ -829,7 +833,8 @@ it("user_edit_between_agent_edits_is_not_treated_as_late_read", async () => {
   const entries = await store.entries(SESSION_ID);
   expect(entries[0]).toEqual(recorded[0]);
   expect(entries[0]?.after).not.toEqual(entries[1]?.after);
-  await store.restore(SESSION_ID, 1, []);
+  const report = await store.restore(SESSION_ID, 1, [a]);
+  expect(report.restored).toEqual([a]);
   expect(await readText(a)).toBe(original);
 });
 
@@ -907,6 +912,7 @@ it("late_after_read_created_file_keeps_missing_before", async () => {
     promptSeq: 1,
     diff: diffOf(a, null, first),
     after: Promise.resolve(stampedOf(final)),
+    beforeSnapshot: Promise.resolve(stampedOf(null)),
   });
   await store.record(SESSION_ID, {
     editKey: "e-2",
@@ -997,7 +1003,7 @@ it("later_edit_restoring_same_content_keeps_earlier_entry", async () => {
 
   const entries = await store.entries(SESSION_ID);
   expect(entries[0]?.before).toMatchObject({ kind: "stored" });
-  await store.restore(SESSION_ID, 0, []);
+  await store.restore(SESSION_ID, 0, [a]);
   expect(await readText(a)).toBe(x0);
 });
 
@@ -1021,7 +1027,7 @@ it("user_revert_then_same_agent_edit_keeps_earlier_restore", async () => {
     after: Promise.resolve(stampedOf(x1)),
   });
 
-  const report = await store.restore(SESSION_ID, 1, []);
+  const report = await store.restore(SESSION_ID, 1, [a]);
   expect(report.skipped).toEqual([]);
   expect(await readText(a)).toBe(x0);
 });
@@ -1147,7 +1153,7 @@ it("same_content_new_write_is_not_inferred_late", async () => {
 
   const entries = await store.entries(SESSION_ID);
   expect(entries[0]).toEqual(recorded[0]);
-  await store.restore(SESSION_ID, 0, []);
+  await store.restore(SESSION_ID, 0, [a]);
   expect(await readText(a)).toBe(x0);
 });
 
@@ -1176,7 +1182,7 @@ it("old_entries_without_stamp_are_not_inferred", async () => {
 
   const entries = await store.entries(SESSION_ID);
   expect(entries[0]).toEqual(recorded[0]);
-  await store.restore(SESSION_ID, 0, []);
+  await store.restore(SESSION_ID, 0, [a]);
   expect(await readText(a)).toBe(x0);
 });
 
@@ -1212,7 +1218,7 @@ it("coarse_mtime_stamp_does_not_infer_link", async () => {
     diff: diffOf(a, user, x1),
   });
 
-  const report = await store.restore(SESSION_ID, 1, []);
+  const report = await store.restore(SESSION_ID, 1, [a]);
   expect(report.skipped).toEqual([]);
   expect(await readText(a)).toBe(x0);
 });
@@ -1519,4 +1525,402 @@ it("concurrent_records_keep_both_entries", async () => {
     (entry) => entry.editKey,
   );
   expect(keys.sort()).toEqual(["e-1", "e-2"]);
+});
+
+it("record_uses_pre_write_snapshot_as_before", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "agent\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, null, "agent\n"),
+    after: Promise.resolve(stampedOf("agent\n")),
+    beforeSnapshot: Promise.resolve(stampedOf("user\r\nkept\r\n")),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeSource).toBe("snapshot");
+  expect(entries[0]?.before).toEqual({
+    kind: "stored",
+    hash: hashText("user\r\nkept\r\n"),
+    bytes: Buffer.byteLength("user\r\nkept\r\n", "utf8"),
+  });
+
+  await store.restore(SESSION_ID, 0, []);
+  expect(await readText(a)).toBe("user\r\nkept\r\n");
+});
+
+it("record_missing_pre_write_snapshot_proves_absence", async () => {
+  const b = join(work, "b.txt");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(b, null, "new\n"),
+    after: Promise.resolve(stampedOf("new\n")),
+    beforeSnapshot: Promise.resolve(stampedOf(null)),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeSource).toBe("snapshot");
+  expect(entries[0]?.before).toEqual({ kind: "missing" });
+
+  await writeText(b, "new\n");
+  const report = await store.restore(SESSION_ID, 0, []);
+  expect(report.deleted).toEqual([b]);
+  await expect(readText(b)).rejects.toThrow();
+});
+
+it("late_pre_write_snapshot_equal_to_after_is_not_proof", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "agent\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, null, "agent\n"),
+    after: Promise.resolve(stampedOf("agent\n")),
+    beforeSnapshot: Promise.resolve(stampedOf("agent\n")),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeSource).toBe("derived");
+  const plan = await store.plan(SESSION_ID, 1);
+  expect(plan.files).toEqual([
+    { path: a, action: "delete", skip: "unproven_create" },
+  ]);
+});
+
+it("late_read_correction_keeps_snapshot_before", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "v2\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, "v0\n", "v1\n"),
+    after: Promise.resolve(stampedOf("v1\n")),
+    beforeSnapshot: Promise.resolve(stampedOf("v0\n")),
+  });
+  await store.record(SESSION_ID, {
+    editKey: "e-2",
+    promptSeq: 2,
+    diff: diffOf(a, "v1\n", "v2\n"),
+    after: Promise.resolve(stampedOf("v2\n")),
+    lateReadOf: "e-1",
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeSource).toBe("snapshot");
+  expect(entries[0]?.before).toEqual({
+    kind: "stored",
+    hash: hashText("v0\n"),
+    bytes: Buffer.byteLength("v0\n", "utf8"),
+  });
+  expect(entries[0]?.after).toEqual(entries[1]?.before);
+});
+
+it("computeBefore_fallback_is_assumed", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "b\n");
+  await recordEdit(store, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, "a\n", "b\n"),
+  });
+  await store.record(SESSION_ID, {
+    editKey: "e-2",
+    promptSeq: 2,
+    diff: omittedDiff(a, DiffOmission.notReported),
+    after: Promise.resolve(stampedOf("b\n")),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[1]?.beforeSource).toBe("assumed");
+});
+
+it("restore_skips_forced_file_when_backup_fails", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const a = join(work, "a.txt");
+  await writeText(a, "v0\n");
+  await writeText(a, "v1\n");
+  await recordEdit(store, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, "v0\n", "v1\n"),
+  });
+  await writeText(a, "hand\n");
+  const sessionDir = join(dir, "checkpoints", SESSION_ID);
+  await writeText(join(sessionDir, CHECKPOINT_BACKUPS_DIR), "not a directory");
+
+  const report = await store.restore(SESSION_ID, 1, [a]);
+
+  expect(await readText(a)).toBe("hand\n");
+  expect(report.skipped).toEqual([{ path: a, reason: "conflict" }]);
+  expect(error).toHaveBeenCalled();
+});
+
+it("backup_preserves_binary_bytes", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "v0\n");
+  await writeText(a, "v1\n");
+  await recordEdit(store, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, "v0\n", "v1\n"),
+  });
+  const bytes = Buffer.from([0x61, 0x00, 0x62, 0x0d, 0x0a]);
+  await writeFile(a, bytes);
+
+  const report = await store.restore(SESSION_ID, 1, [a]);
+
+  expect(await readText(a)).toBe("v0\n");
+  const [backup] = report.backups;
+  if (backup === undefined) {
+    throw new Error("no backup was reported");
+  }
+  expect(backup.path).toBe(a);
+  expect(await readFile(backup.backupPath)).toEqual(bytes);
+});
+
+it("plan_unproven_create_not_overwritable", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "agent\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, null, "agent\n"),
+    after: Promise.resolve(stampedOf("agent\n")),
+  });
+  await writeText(a, "agent\nmore\n");
+
+  const report = await store.restore(SESSION_ID, 1, [a]);
+
+  expect(await readText(a)).toBe("agent\nmore\n");
+  expect(report.skipped).toEqual([{ path: a, reason: "unproven_create" }]);
+});
+
+it("rewind_to_prompt_with_assumed_before_keeps_user_edit", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "b\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, null, "b\n"),
+    after: Promise.resolve(stampedOf("b\n")),
+  });
+  await writeText(a, "b\nuser\nagent\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-2",
+    promptSeq: 2,
+    diff: omittedDiff(a, DiffOmission.notReported),
+    after: Promise.resolve(stampedOf("b\nuser\nagent\n")),
+  });
+
+  const kept = await store.restore(SESSION_ID, 2, []);
+
+  expect(await readText(a)).toBe("b\nuser\nagent\n");
+  expect(kept.skipped).toEqual([{ path: a, reason: "unverifiable" }]);
+
+  const forced = createCheckpointStore({
+    dir: join(dir, "assumed-forced"),
+    maxSessionBytes: DEFAULT_MAX_BYTES,
+    protectedPaths: () => Promise.resolve([]),
+  });
+  await writeText(a, "b\n");
+  await forced.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, null, "b\n"),
+    after: Promise.resolve(stampedOf("b\n")),
+  });
+  await writeText(a, "b\nuser\nagent\n");
+  await forced.record(SESSION_ID, {
+    editKey: "e-2",
+    promptSeq: 2,
+    diff: omittedDiff(a, DiffOmission.notReported),
+    after: Promise.resolve(stampedOf("b\nuser\nagent\n")),
+  });
+
+  const report = await forced.restore(SESSION_ID, 2, [a]);
+
+  expect(await readText(a)).toBe("b\n");
+  const [backup] = report.backups;
+  if (backup === undefined) {
+    throw new Error("no backup was reported");
+  }
+  expect(backup.path).toBe(a);
+  expect(await readText(backup.backupPath)).toBe("b\nuser\nagent\n");
+});
+
+it("late_missing_snapshot_after_delete_is_not_proof", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "v0\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, "v0\n", null),
+    after: Promise.resolve(stampedOf(null)),
+    beforeSnapshot: Promise.resolve(stampedOf(null)),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeSource).toBe("derived");
+  expect(entries[0]?.before).toEqual({
+    kind: "stored",
+    hash: hashText("v0\n"),
+    bytes: Buffer.byteLength("v0\n", "utf8"),
+  });
+
+  await store.restore(SESSION_ID, 0, []);
+  expect(await readText(a)).toBe("v0\n");
+});
+
+it("snapshot_changed_before_write_is_not_proof", async () => {
+  const a = join(work, "a.txt");
+  const after = "v1\nuser\n";
+  await writeText(a, after);
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, "v0\nuser\n", after),
+    after: Promise.resolve(stampedOf(after)),
+    beforeSnapshot: Promise.resolve(stampedOf("v0\n")),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeSource).toBe("derived");
+  expect(entries[0]?.before).toEqual({
+    kind: "stored",
+    hash: hashText("v0\nuser\n"),
+    bytes: Buffer.byteLength("v0\nuser\n", "utf8"),
+  });
+
+  await store.restore(SESSION_ID, 0, []);
+  expect(await readText(a)).toBe("v0\nuser\n");
+});
+
+it("snapshot_matching_patch_is_proof", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "v1\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, "v0\n", "v1\n"),
+    after: Promise.resolve(stampedOf("v1\n")),
+    beforeSnapshot: Promise.resolve(stampedOf("v0\n")),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeSource).toBe("snapshot");
+  expect(entries[0]?.before).toEqual({
+    kind: "stored",
+    hash: hashText("v0\n"),
+    bytes: Buffer.byteLength("v0\n", "utf8"),
+  });
+});
+
+it("omitted_modified_diff_snapshot_is_not_proof", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "v1\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: omittedDiff(a, DiffOmission.notReported),
+    after: Promise.resolve(stampedOf("v1\n")),
+    beforeSnapshot: Promise.resolve(stampedOf("v0\n")),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeSource).toBe("derived");
+  expect(entries[0]?.before).toEqual({
+    kind: "unknown",
+    reason: "not_reported",
+  });
+});
+
+it("crlf_snapshot_matching_patch_is_proof", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "v1\r\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, "v0\r\n", "v1\r\n"),
+    after: Promise.resolve(stampedOf("v1\r\n")),
+    beforeSnapshot: Promise.resolve(stampedOf("v0\r\n")),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeSource).toBe("snapshot");
+  expect(entries[0]?.before).toEqual({
+    kind: "stored",
+    hash: hashText("v0\r\n"),
+    bytes: Buffer.byteLength("v0\r\n", "utf8"),
+  });
+});
+
+it("normalized_patch_mismatch_falls_back_to_derived", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "v1\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, "v0\n", "v1\n"),
+    after: Promise.resolve(stampedOf("v1\n")),
+    beforeSnapshot: Promise.resolve(stampedOf("v0\r\n")),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeSource).toBe("derived");
+  expect(entries[0]?.before).toEqual({
+    kind: "stored",
+    hash: hashText("v0\n"),
+    bytes: Buffer.byteLength("v0\n", "utf8"),
+  });
+});
+
+it("missing_snapshot_for_modified_diff_is_not_proof", async () => {
+  const a = join(work, "a.txt");
+  await writeText(a, "v1\n");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: diffOf(a, "v0\n", "v1\n"),
+    after: Promise.resolve(stampedOf("v1\n")),
+    beforeSnapshot: Promise.resolve(stampedOf(null)),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeSource).toBe("derived");
+  expect(entries[0]?.before).toEqual({
+    kind: "stored",
+    hash: hashText("v0\n"),
+    bytes: Buffer.byteLength("v0\n", "utf8"),
+  });
+
+  await store.restore(SESSION_ID, 0, []);
+  expect(await readText(a)).toBe("v0\n");
+});
+
+it("deleted_diff_snapshot_restores_agent_deleted_file", async () => {
+  const a = join(work, "a.txt");
+  await store.record(SESSION_ID, {
+    editKey: "e-1",
+    promptSeq: 1,
+    diff: {
+      path: a,
+      change: FileChange.deleted,
+      omitted: DiffOmission.notReported,
+    },
+    after: Promise.resolve(stampedOf(null)),
+    beforeSnapshot: Promise.resolve(stampedOf("keep\r\nme\r\n")),
+  });
+
+  const entries = await store.entries(SESSION_ID);
+  expect(entries[0]?.beforeSource).toBe("snapshot");
+  expect(entries[0]?.before).toEqual({
+    kind: "stored",
+    hash: hashText("keep\r\nme\r\n"),
+    bytes: Buffer.byteLength("keep\r\nme\r\n", "utf8"),
+  });
+
+  await store.restore(SESSION_ID, 0, []);
+  expect(await readText(a)).toBe("keep\r\nme\r\n");
 });

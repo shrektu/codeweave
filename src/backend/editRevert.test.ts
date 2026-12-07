@@ -562,7 +562,12 @@ function rewindHarness(
           }),
         restore: () => {
           calls.push("restore");
-          return Promise.resolve({ restored: [], deleted: [], skipped: [] });
+          return Promise.resolve({
+            restored: [],
+            deleted: [],
+            skipped: [],
+            backups: [],
+          });
         },
         fold: () => Promise.resolve(),
       },

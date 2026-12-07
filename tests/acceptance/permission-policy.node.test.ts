@@ -27,6 +27,7 @@ import {
 import { createAccountReservations } from "../../src/backend/accountReservations";
 import type { AgentAdapter, AgentHandle } from "../../src/backend/agentAdapter";
 import { createLeaseModes } from "../../src/backend/leaseModes";
+import { createPreWriteSnapshots } from "../../src/backend/preWriteSnapshots";
 import {
   createSessionService,
   type SessionService,
@@ -1153,6 +1154,7 @@ function createRigService(
         join(home, ".config", "codeweave"),
       ]),
     attachments: fakeAttachmentStore(),
+    preWriteSnapshots: createPreWriteSnapshots(),
   });
 }
 

@@ -9,6 +9,7 @@ import { z } from "zod";
 import { createAccountReservations } from "../../src/backend/accountReservations";
 import { SESSIONS_DIR, STORAGE_VERSION } from "../../src/backend/constants";
 import { createLeaseModes } from "../../src/backend/leaseModes";
+import { createPreWriteSnapshots } from "../../src/backend/preWriteSnapshots";
 import {
   createSessionService,
   type SessionService,
@@ -167,6 +168,7 @@ async function failingPromptService(
     resolveFolder: (requested) => Promise.resolve(requested ?? cwd),
     protectedPaths: () => Promise.resolve([]),
     attachments: fakeAttachmentStore(),
+    preWriteSnapshots: createPreWriteSnapshots(),
   });
 }
 

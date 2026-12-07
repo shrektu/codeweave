@@ -178,6 +178,9 @@ export const RestoreReportViewSchema = z.strictObject({
   skipped: z.array(
     z.strictObject({ path: z.string(), reason: z.enum(RestoreSkipReason) }),
   ),
+  backups: z.array(
+    z.strictObject({ path: z.string(), backupPath: z.string() }),
+  ),
 });
 export type RestoreReportView = z.infer<typeof RestoreReportViewSchema>;
 

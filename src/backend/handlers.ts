@@ -87,7 +87,7 @@ function requireMain(sessions: SessionPool, sessionId: string): SessionService {
 interface PermissionTarget {
   readonly cwd: string | null;
   canAllowOnce(requestId: string): void;
-  answerAllowOnce(requestId: string): void;
+  answerAllowOnce(requestId: string): Promise<void>;
   approvePlan(requestId: string, profile: PermissionProfile): Promise<void>;
 }
 
@@ -224,9 +224,8 @@ export function createHandlers({
         canAllowOnce: (requestId) => {
           flowRuns.canAllowOnce(runId, requestId);
         },
-        answerAllowOnce: (requestId) => {
-          flowRuns.answerAllowOnce(runId, requestId);
-        },
+        answerAllowOnce: (requestId) =>
+          flowRuns.answerAllowOnce(runId, requestId),
         approvePlan: (requestId, profile) =>
           flowRuns.approvePlan(runId, requestId, profile),
       };
@@ -240,9 +239,7 @@ export function createHandlers({
       canAllowOnce: (requestId) => {
         service.canAllowOnce(requestId);
       },
-      answerAllowOnce: (requestId) => {
-        service.answerAllowOnce(requestId);
-      },
+      answerAllowOnce: (requestId) => service.answerAllowOnce(requestId),
       approvePlan: (requestId, profile) =>
         service.approvePlan(requestId, profile),
     };
@@ -399,11 +396,14 @@ export function createHandlers({
         });
       return { closed: true };
     },
-    "permission/answer": ({ requestId, optionId, sessionId, runId }) => {
+    "permission/answer": async ({ requestId, optionId, sessionId, runId }) => {
       if (runId !== undefined) {
-        flowRuns.answerPermission(runId, requestId, optionId);
+        await flowRuns.answerPermission(runId, requestId, optionId);
       } else if (sessionId !== undefined) {
-        requireMain(sessions, sessionId).answerPermission(requestId, optionId);
+        await requireMain(sessions, sessionId).answerPermission(
+          requestId,
+          optionId,
+        );
       }
       return { ok: true };
     },
@@ -418,7 +418,7 @@ export function createHandlers({
       target.canAllowOnce(requestId);
       const folder = scope === AllowScope.folder ? target.cwd : null;
       await settings.addAllowRule(rule, scope, folder);
-      target.answerAllowOnce(requestId);
+      await target.answerAllowOnce(requestId);
       return { ok: true };
     },
     "accounts/list": () => accounts.list(),

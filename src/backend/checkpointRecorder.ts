@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { resolve, type PlatformPath } from "node:path";
 
 import type { FileDiff } from "../domain/events";
 import type {
@@ -11,11 +11,16 @@ import type {
 import type { CheckpointStore } from "./checkpointStore";
 import { editKey } from "./editedFiles";
 import { readStampedSnapshot, type StampedSnapshot } from "./fileSnapshot";
+import { snapshotKeyPath, type PreWriteSnapshots } from "./preWriteSnapshots";
 
 const MAIN_SCOPE = "main";
 const RUN_SCOPE = "run";
 const SCOPE_SEPARATOR = "\u0000";
 const COMPLETED_STATUS = "completed";
+const PENDING_STATUSES: readonly ToolCallView["status"][] = [
+  "pending",
+  "in_progress",
+];
 const NO_PROMPT_SEQ = 0;
 
 export interface CheckpointRecorder {
@@ -27,11 +32,14 @@ export interface CheckpointRecorder {
 interface RecorderDeps {
   readonly store: Pick<CheckpointStore, "record">;
   readonly ownerOf: (runId: string) => string | null;
+  readonly snapshots: PreWriteSnapshots;
+  readonly pathApi?: PlatformPath;
   readonly readSnapshot?: (path: string) => Promise<StampedSnapshot>;
 }
 
 interface ObserveCallsInput {
   readonly scope: string;
+  readonly scopeId: string;
   readonly sessionId: string;
   readonly runId: string | null;
   readonly cwd: string;
@@ -91,16 +99,21 @@ function promptSeqBefore(
 class Recorder implements CheckpointRecorder {
   private readonly store: Pick<CheckpointStore, "record">;
   private readonly ownerOf: (runId: string) => string | null;
+  private readonly snapshots: PreWriteSnapshots;
+  private readonly pathApi: PlatformPath | undefined;
   private readonly readSnapshot: (path: string) => Promise<StampedSnapshot>;
   private readonly baselines = new Map<string, Set<string>>();
   private readonly recorded = new Map<string, Set<string>>();
   private readonly latestPrompts = new Map<string, number>();
   private readonly runOwners = new Map<string, string>();
   private readonly pendingReads = new Map<string, string>();
+  private readonly snapshotCaptures = new Set<string>();
 
   constructor(deps: RecorderDeps) {
     this.store = deps.store;
     this.ownerOf = deps.ownerOf;
+    this.snapshots = deps.snapshots;
+    this.pathApi = deps.pathApi;
     this.readSnapshot = deps.readSnapshot ?? readStampedSnapshot;
   }
 
@@ -111,6 +124,7 @@ class Recorder implements CheckpointRecorder {
     this.latestPrompts.set(view.id, latestPromptSeq(view.prompts));
     this.observeCalls({
       scope: mainScope(view.id),
+      scopeId: view.id,
       sessionId: view.id,
       runId: null,
       cwd: view.cwd,
@@ -130,6 +144,7 @@ class Recorder implements CheckpointRecorder {
     const promptSeq = this.latestPrompts.get(owner) ?? NO_PROMPT_SEQ;
     this.observeCalls({
       scope: runScope(runId),
+      scopeId: view.id,
       sessionId: owner,
       runId,
       cwd: view.cwd,
@@ -142,16 +157,28 @@ class Recorder implements CheckpointRecorder {
     this.latestPrompts.delete(sessionId);
     this.baselines.delete(mainScope(sessionId));
     this.recorded.delete(sessionId);
+    this.snapshots.forget(sessionId);
     const prefix = `${sessionId}${SCOPE_SEPARATOR}`;
     for (const key of this.pendingReads.keys()) {
       if (key.startsWith(prefix)) {
         this.pendingReads.delete(key);
       }
     }
+    this.forgetCaptures(mainScope(sessionId));
     for (const [runId, owner] of this.runOwners) {
       if (owner === sessionId) {
         this.baselines.delete(runScope(runId));
+        this.forgetCaptures(runScope(runId));
         this.runOwners.delete(runId);
+      }
+    }
+  }
+
+  private forgetCaptures(scope: string): void {
+    const prefix = `${scope}${SCOPE_SEPARATOR}`;
+    for (const key of this.snapshotCaptures.keys()) {
+      if (key.startsWith(prefix)) {
+        this.snapshotCaptures.delete(key);
       }
     }
   }
@@ -192,6 +219,25 @@ class Recorder implements CheckpointRecorder {
     for (const call of input.calls) {
       if (
         ignored.has(call.toolCallId) ||
+        call.diffs === undefined ||
+        !PENDING_STATUSES.includes(call.status)
+      ) {
+        continue;
+      }
+      const captureKey = `${input.scope}${SCOPE_SEPARATOR}${call.toolCallId}`;
+      if (this.snapshotCaptures.has(captureKey)) {
+        continue;
+      }
+      this.snapshotCaptures.add(captureKey);
+      const entries = call.diffs.map((diff) => ({
+        path: resolve(input.cwd, diff.path),
+        key: snapshotKeyPath(input.cwd, diff.path, this.pathApi),
+      }));
+      void this.snapshots.capture(input.scopeId, call.toolCallId, entries);
+    }
+    for (const call of input.calls) {
+      if (
+        ignored.has(call.toolCallId) ||
         call.status !== COMPLETED_STATUS ||
         call.diffs === undefined
       ) {
@@ -221,6 +267,12 @@ class Recorder implements CheckpointRecorder {
             promptSeq,
             diff: checkpointDiffOf(diff, path),
             after: read,
+            beforeSnapshot:
+              this.snapshots.take(
+                input.scopeId,
+                call.toolCallId,
+                snapshotKeyPath(input.cwd, diff.path, this.pathApi),
+              ) ?? Promise.resolve(null),
             ...(previousKey === undefined ? {} : { lateReadOf: previousKey }),
           })
           .catch((error: unknown) => {

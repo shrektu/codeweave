@@ -50,6 +50,7 @@ const NOT_REPORTED = "/work/project/not-reported.txt";
 const MISMATCH = "/work/project/mismatch.txt";
 const EVICTED = "/work/project/evicted.txt";
 const PROTECTED = "/work/project/protected.txt";
+const UNPROVEN = "/work/project/unproven.txt";
 const REWIND_BUTTON = "Rewind to here";
 const TASK_PLACEHOLDER = "Describe the task";
 
@@ -57,6 +58,7 @@ const REPORT: RestoreReportView = {
   restored: [RESTORED],
   deleted: [CREATED],
   skipped: [{ path: CHANGED, reason: RestoreSkipReason.conflict }],
+  backups: [],
 };
 
 beforeEach(() => {
@@ -255,6 +257,87 @@ it("the dialog previews the prompt's plan with sections and reasons", async () =
   ).toBeTruthy();
 });
 
+it("rewind_dialog_lists_unproven_created_file_without_overwrite", async () => {
+  const client = createFakeIpcClient();
+  client.respond(
+    "session/rewindPreview",
+    makeRestorePlan({
+      sessionId: SESSION_ID,
+      promptSeq: SECOND_PROMPT.seq,
+      files: [
+        {
+          path: UNPROVEN,
+          action: RestoreAction.delete,
+          skip: RestoreSkipReason.unprovenCreate,
+        },
+      ],
+    }),
+  );
+  renderStream(client, sessionSnapshot());
+
+  const dialog = await openRewind();
+
+  expect(
+    within(dialog).getByText("Files that cannot be restored"),
+  ).toBeTruthy();
+  expect(within(dialog).getByText(UNPROVEN)).toBeTruthy();
+  expect(
+    await within(dialog).findByText(
+      "Codeweave cannot confirm this file did not exist before the agent wrote it, so it is kept instead of deleted.",
+    ),
+  ).toBeTruthy();
+  expect(within(dialog).queryByRole("checkbox")).toBeNull();
+});
+
+it("rewind_conflict_section_mentions_backup", async () => {
+  const client = createFakeIpcClient();
+  client.respond("session/rewindPreview", fullPlan());
+  renderStream(client, sessionSnapshot());
+
+  const dialog = await openRewind();
+
+  expect(
+    await within(dialog).findByText(
+      'Checking "Overwrite anyway" saves a backup of the current file in Codeweave\'s data folder, not in the project.',
+    ),
+  ).toBeTruthy();
+});
+
+it("rewind_report_lists_kept_files_and_backups", async () => {
+  const client = createFakeIpcClient();
+  client.respond("session/rewindPreview", fullPlan());
+  client.respond(
+    "session/rewind",
+    makeRewindResult({
+      promptText: SECOND_PROMPT.text,
+      report: {
+        restored: [],
+        deleted: [],
+        skipped: [
+          { path: "/w/c.txt", reason: RestoreSkipReason.conflict },
+          { path: "/w/a.txt", reason: RestoreSkipReason.unprovenCreate },
+        ],
+        backups: [{ path: "/w/d.txt", backupPath: "/data/backups/x/0-d.txt" }],
+      },
+      session: mainSession({ prompts: [FIRST_PROMPT] }),
+    }),
+  );
+  renderStream(client, sessionSnapshot());
+
+  const dialog = await openRewind();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Rewind" }));
+
+  const status = await screen.findByRole("status");
+  expect(status.textContent).toBe(
+    [
+      "Rewind complete: 0 restored, 0 deleted, 2 kept.",
+      "Kept /w/c.txt: Files changed outside the agent",
+      "Kept /w/a.txt: Codeweave cannot confirm this file did not exist before the agent wrote it, so it is kept instead of deleted.",
+      "Backed up /w/d.txt to /data/backups/x/0-d.txt",
+    ].join("\n"),
+  );
+});
+
 it("confirm sends the mode and only ticked conflicts and fills the composer", async () => {
   const client = createFakeIpcClient();
   client.respond("session/rewindPreview", fullPlan());
@@ -294,7 +377,10 @@ it("confirm sends the mode and only ticked conflicts and fills the composer", as
   ).toBe(SECOND_PROMPT.text);
   const status = await screen.findByRole("status");
   expect(status.textContent).toBe(
-    "Rewind complete: 1 restored, 1 deleted, 1 skipped.",
+    [
+      "Rewind complete: 1 restored, 1 deleted, 1 kept.",
+      "Kept /work/project/changed.txt: Files changed outside the agent",
+    ].join("\n"),
   );
 });
 

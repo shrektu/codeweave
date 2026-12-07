@@ -20,6 +20,7 @@ export function fakeCheckpointStore(
         restored: [],
         deleted: [],
         skipped: [],
+        backups: [],
       }),
     fold: () => Promise.resolve(),
     flush: () => Promise.resolve(),

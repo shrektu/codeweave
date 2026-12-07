@@ -740,7 +740,11 @@ function SessionBody({
           lastItemIsMessage={items.at(-1)?.kind === "message"}
         />
       )}
-      {reportSummary !== null && <p role="status">{reportSummary}</p>}
+      {reportSummary !== null && (
+        <p className="rewind-report" role="status">
+          {reportSummary}
+        </p>
+      )}
       {!live && !historyOnly && <StartPrompt draft={draft} />}
       {live && draft.start.error !== null && (
         <p className="error">{draft.start.error}</p>

@@ -21,6 +21,7 @@ import {
 } from "../../src/backend/attachmentStore";
 import { createHandlers } from "../../src/backend/handlers";
 import { createLeaseModes } from "../../src/backend/leaseModes";
+import { createPreWriteSnapshots } from "../../src/backend/preWriteSnapshots";
 import {
   createSessionService,
   type SessionService,
@@ -388,6 +389,7 @@ function handlerService(
     resolveFolder: (requested) => Promise.resolve(requested ?? cwd),
     protectedPaths: () => Promise.resolve([]),
     attachments,
+    preWriteSnapshots: createPreWriteSnapshots(),
   });
 }
 
