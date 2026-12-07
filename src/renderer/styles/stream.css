@@ -985,3 +985,7 @@ pre.diff {
   color: var(--label);
   font-weight: 500;
 }
+
+.rewind-report {
+  white-space: pre-line;
+}

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { RestoreAction, RestoreSkipReason } from "../../domain/checkpoints";
 import type { RestorePlanView } from "../../shared/views";
-import { RewindDialog } from "./RewindDialog";
+import { RewindDialog, rewindReportSummary } from "./RewindDialog";
 import { makeCodeweaveApi } from "../../../tests/fakes/fakeCodeweaveApi";
 import {
   createFakeIpcClient,
@@ -204,4 +204,31 @@ it("cancel is disabled while the rewind is pending", async () => {
 
   expect(onClose).not.toHaveBeenCalled();
   gate.resolve(undefined);
+});
+
+it("report_summary_says_kept", () => {
+  expect(
+    rewindReportSummary({
+      restored: ["/w/a.txt"],
+      deleted: ["/w/b.txt"],
+      skipped: [{ path: "/w/c.txt", reason: RestoreSkipReason.conflict }],
+      backups: [],
+    }),
+  ).toBe(
+    [
+      "Rewind complete: 1 restored, 1 deleted, 1 kept.",
+      "Kept /w/c.txt: Files changed outside the agent",
+    ].join("\n"),
+  );
+});
+
+it("report_summary_without_skips_has_single_line", () => {
+  expect(
+    rewindReportSummary({
+      restored: ["/w/a.txt"],
+      deleted: [],
+      skipped: [],
+      backups: [],
+    }),
+  ).toBe("Rewind complete: 1 restored, 0 deleted, 0 kept.");
 });
